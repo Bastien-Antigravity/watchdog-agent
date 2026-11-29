@@ -152,3 +152,23 @@ func TestParseLogLine_CloudJSONFormat(t *testing.T) {
 		t.Errorf("expected cloud JSON with invalid timestamp to be rejected")
 	}
 }
+
+func BenchmarkParseLogLine_InfoFastReject(b *testing.B) {
+	line := "2026-11-08T15:20:00.123456000Z    iMac.local   web-interface          INFO       main.go              main                      50     Service heartbeat nominal"
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if _, ok := ParseLogLine(line); ok {
+			b.Fatal("expected INFO line to be rejected")
+		}
+	}
+}
+
+func BenchmarkParseLogLine_ErrorFixedFormat(b *testing.B) {
+	line := "2026-11-08T15:20:00.123456000Z    iMac.local   web-interface          ERROR      middleware.go        LoggerMiddleware          24     Database connection timed out"
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if entry, ok := ParseLogLine(line); !ok || entry == nil {
+			b.Fatal("expected ERROR line to parse")
+		}
+	}
+}

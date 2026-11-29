@@ -6,6 +6,9 @@ services:
     image: ghcr.io/bastien-antigravity/watchdog-agent:${TAG:-latest}
     container_name: watchdog-agent
     restart: unless-stopped
+    environment:
+      - DOCKER_ENV=true
+      - WATCHDOG_MODE=all
     ports:
       - "${WD_IP:-127.0.0.1}:${WD_REST_PORT:-9095}:9095"
       - "${WD_IP:-127.0.0.1}:${WD_PORT:-9090}:9090"

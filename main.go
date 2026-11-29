@@ -8,10 +8,10 @@ package main
 //
 // DATA FLOW:
 // 1. Initialises AppConfig and UniLog via microservice-toolbox BootstrapService.
-// 2. Traverses and validates workspace root, healing 35 standalone.yaml symlinks.
+// 2. Traverses and validates workspace root, healing top-level standalone.yaml symlinks.
 // 3. Builds and spawns supervised ecosystem processes according to dependency DAG.
 // 4. Starts NATS control plane telemetry, Tele-Remote bot menus, and REST server on port 9095.
-// 5. Waits for OS termination signals (SIGINT/SIGTERM) to gracefully tear down process trees.
+// 5. Waits for OS termination signals (SIGINT/SIGTERM) to gracefully tear down process trees and workers.
 //
 // KEY PARAMETERS:
 // - profile: Configuration profile to load (default: standalone).
@@ -25,16 +25,10 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
-	toolbox_bootstrap "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/bootstrap"
-	toolbox_config "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/config"
-	toolbox_lifecycle "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/lifecycle"
-	toolbox_spec "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/spec"
-	toolbox_wiretap "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/wiretap"
 	watchdog_config "github.com/Bastien-Antigravity/watchdog-agent/src/config"
 	"github.com/Bastien-Antigravity/watchdog-agent/src/control"
 	"github.com/Bastien-Antigravity/watchdog-agent/src/rest"
@@ -43,6 +37,12 @@ import (
 	"github.com/Bastien-Antigravity/watchdog-agent/src/supervisor"
 	"github.com/Bastien-Antigravity/watchdog-agent/src/telegram"
 	"github.com/Bastien-Antigravity/watchdog-agent/src/utils"
+
+	toolbox_bootstrap "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/bootstrap"
+	toolbox_config "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/config"
+	toolbox_lifecycle "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/lifecycle"
+	toolbox_spec "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/spec"
+	toolbox_wiretap "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/wiretap"
 )
 
 // -----------------------------------------------------------------------------
@@ -87,10 +87,6 @@ func main() {
 
 	// 3. Initialize Service via Unified Ecosystem Bootstrapper
 	cfg, appLogger := toolbox_bootstrap.BootstrapService("watchdog-agent")
-	if cfg == nil || appLogger == nil {
-		_, _ = fmt.Fprintln(os.Stderr, "CRITICAL: Failed to bootstrap watchdog-agent: cfg and appLogger must not be nil")
-		os.Exit(1)
-	}
 	defer appLogger.Close()
 	supervisor.Logger = appLogger
 
@@ -155,26 +151,16 @@ func main() {
 		// Compile local binaries if required (e.g. if --build=true)
 		if opts.Build {
 			for _, svc := range supervisor.Services {
-				if svc.BuildCmd != "" {
-					appLogger.Info("Building service '%s'...", svc.Name)
-					cmd := exec.Command(svc.BuildCmd, svc.BuildArgs...)
-					cmd.Dir = svc.Path
-					cmd.Stdout = os.Stdout
-					cmd.Stderr = os.Stderr
-					if err := cmd.Run(); err != nil {
-						appLogger.Error("Build failed for '%s': %v", svc.Name, err)
-						os.Exit(1)
-					}
-					appLogger.Info("Service '%s' compiled successfully.", svc.Name)
+				if err := supervisor.BuildService(svc); err != nil {
+					appLogger.Critical("Build failed for '%s': %v", svc.Name, err)
+					os.Exit(1)
 				}
 			}
 		}
 
 		// Launch each service in its own monitor goroutine
 		for _, svc := range supervisor.Services {
-			// Only run if the service IP is resolved to this local node
 			if utils.IsLocal(svc.IP, localIPs) {
-				// Clone baseEnv slice to prevent concurrent slice modification races
 				svcEnv := make([]string, len(baseEnv))
 				copy(svcEnv, baseEnv)
 				go supervisor.MonitorAndSupervise(svc, svcEnv, localIPs)
@@ -197,12 +183,8 @@ func main() {
 		if busErr != nil {
 			appLogger.Warning("NATS Control Plane unavailable (%v); continuing offline", busErr)
 		} else {
-			busCtx, busCancel := context.WithCancel(context.Background())
-			go busClient.Start(busCtx, opts.REST)
-			lm.Register("StopNATSControlPlane", func() error {
-				busCancel()
-				return nil
-			})
+			go busClient.Start(context.Background(), opts.REST)
+			lm.Register("StopNATSControlPlane", busClient.Stop)
 			if opts.Shipper {
 				incidentNotifier = shipper.NewNatsIncidentPublisher(busClient.Publish, busClient.SubjectPrefix(), brainID)
 			}
@@ -228,7 +210,7 @@ func main() {
 		}
 
 		// Initialize Watchdog Controller
-		ctrl := server.NewController(postgresAddr, ragMcpAddr)
+		ctrl := server.NewController(postgresAddr, ragMcpAddr, version)
 
 		// Resolve REST address verbatim from AppConfig (zero 0.0.0.0 IP rewriting)
 		restAddr, err := cfg.GetRESTAddr("watchdog_agent")
@@ -315,12 +297,8 @@ func main() {
 		} else {
 			appLogger.Info("Autonomous Fleet Error Log Shipper initialized (Brain: '%s', DB: '%s:%d/%s', ScanDir: '%s', Checkpoint: '%s')",
 				brainID, dbCfg.Host, dbCfg.Port, dbCfg.DBName, logShipper.ScanDir(), checkpointPath)
-			shipperCtx, shipperCancel := context.WithCancel(context.Background())
-			logShipper.Start(shipperCtx)
-			lm.Register("StopLogShipper", func() error {
-				shipperCancel()
-				return nil
-			})
+			logShipper.Start(context.Background())
+			lm.Register("StopLogShipper", logShipper.Stop)
 		}
 	} else {
 		appLogger.Info("Autonomous Fleet Error Log Shipper disabled.")

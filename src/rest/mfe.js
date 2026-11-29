@@ -55,6 +55,27 @@ const BaseElementClass = (typeof window !== 'undefined' && window.BastienMFEElem
             if (this.pollTimers) this.pollTimers.forEach(t => clearInterval(t));
             this.pollTimers = [];
         }
+        showToast(message, variant = 'info') {
+            console.log(`[WatchdogAgentMFE:${variant}] ${message}`);
+        }
+        async apiFetchRaw(endpoint, options = {}) {
+            const clean = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+            const method = String(options.method || 'GET').toUpperCase();
+            const headers = { 'Accept': 'application/json', ...(options.headers || {}) };
+            if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(method) && !headers['X-CSRF-Token'] && typeof window !== 'undefined' && window.CSRF_TOKEN) {
+                headers['X-CSRF-Token'] = window.CSRF_TOKEN;
+            }
+            if (typeof options.body === 'string' && !headers['Content-Type']) {
+                headers['Content-Type'] = 'application/json';
+            }
+            const opts = { ...options, method, headers };
+            let res = await fetch(`${this.baseUrl}${clean}`, opts).catch(() => null);
+            if ((!res || !res.ok) && typeof window !== 'undefined' && window.location && this.baseUrl !== window.location.origin) {
+                res = await fetch(`${window.location.origin}${clean}`, opts).catch(() => null);
+            }
+            const data = res ? await res.json().catch(() => null) : null;
+            return { ok: Boolean(res && res.ok), status: res ? res.status : 0, data, response: res };
+        }
     };
 
 class WatchdogAgentMFE extends BaseElementClass {
@@ -330,12 +351,6 @@ class WatchdogAgentMFE extends BaseElementClass {
             } else if (svc.running) {
                 dotClass = 'openmfe-dot--active';
                 stateText = 'Running';
-            } else if (svc.one_shot && svc.completed) {
-                dotClass = 'openmfe-dot--active';
-                stateText = 'Completed';
-            } else if (svc.one_shot && svc.failed) {
-                dotClass = 'openmfe-dot--inactive';
-                stateText = 'Failed';
             }
 
             const pidVal = svc.running && svc.pid ? svc.pid : '-';
@@ -412,122 +427,89 @@ class WatchdogAgentMFE extends BaseElementClass {
     }
 
     async pauseService(name) {
-        if (!confirm(`Are you sure you want to pause supervision for service '${name}'? The process will be stopped and auto-restart will be suspended.`)) return;
+        if (typeof confirm === 'function' && !confirm(`Are you sure you want to pause supervision for service '${name}'? The process will be stopped and auto-restart will be suspended.`)) return;
         try {
-            let url = `${this.baseUrl}/api/v1/watchdog/pause`;
-            let res = await fetch(url, {
+            const res = await this.apiFetchRaw('/api/v1/watchdog/pause', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ name })
-            }).catch(() => null);
-            if ((!res || !res.ok) && typeof window !== 'undefined' && this.baseUrl !== window.location.origin) {
-                res = await fetch(`${window.location.origin}/api/v1/watchdog/pause`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ name })
-                }).catch(() => null);
-            }
-            if (res && res.ok) {
+            });
+            if (res.ok) {
+                this.showToast(`Supervision paused for '${name}'.`, 'warning');
                 await this.loadStatus();
             } else {
-                const text = res ? await res.text() : 'Network error';
-                alert(`Error pausing service: ${text}`);
+                const text = (res.data && (res.data.error || res.data.message)) || `HTTP ${res.status || 'network error'}`;
+                this.showToast(`Error pausing service: ${text}`, 'error');
             }
         } catch (err) {
-            alert(`Failed to pause service: ${err.message}`);
+            this.showToast(`Failed to pause service: ${err.message}`, 'error');
         }
     }
 
     async resumeService(name) {
         try {
-            let url = `${this.baseUrl}/api/v1/watchdog/resume`;
-            let res = await fetch(url, {
+            const res = await this.apiFetchRaw('/api/v1/watchdog/resume', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ name })
-            }).catch(() => null);
-            if ((!res || !res.ok) && typeof window !== 'undefined' && this.baseUrl !== window.location.origin) {
-                res = await fetch(`${window.location.origin}/api/v1/watchdog/resume`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ name })
-                }).catch(() => null);
-            }
-            if (res && res.ok) {
+            });
+            if (res.ok) {
+                this.showToast(`Resumed supervision for '${name}'.`, 'success');
                 await this.loadStatus();
             } else {
-                const text = res ? await res.text() : 'Network error';
-                alert(`Error resuming service: ${text}`);
+                const text = (res.data && (res.data.error || res.data.message)) || `HTTP ${res.status || 'network error'}`;
+                this.showToast(`Error resuming service: ${text}`, 'error');
             }
         } catch (err) {
-            alert(`Failed to resume service: ${err.message}`);
+            this.showToast(`Failed to resume service: ${err.message}`, 'error');
         }
     }
 
     async startPostgres() {
-        if (!confirm("Are you sure you want to attempt starting the Postgres database?")) return;
+        if (typeof confirm === 'function' && !confirm("Are you sure you want to attempt starting the Postgres database?")) return;
         try {
-            let url = `${this.baseUrl}/api/v1/postgres/start`;
-            let res = await fetch(url, { method: 'POST' }).catch(() => null);
-            if ((!res || !res.ok) && typeof window !== 'undefined' && this.baseUrl !== window.location.origin) {
-                res = await fetch(`${window.location.origin}/api/v1/postgres/start`, { method: 'POST' }).catch(() => null);
-            }
-            if (res && res.ok) {
-                alert("Postgres start process initiated in the background.");
+            const res = await this.apiFetchRaw('/api/v1/postgres/start', { method: 'POST' });
+            if (res.ok) {
+                this.showToast("Postgres start process initiated in the background.", 'success');
                 await this.loadStatus();
             } else {
-                const text = res ? await res.text() : 'Network error';
-                alert(`Error launching database: ${text}`);
+                const text = (res.data && (res.data.error || res.data.message)) || `HTTP ${res.status || 'network error'}`;
+                this.showToast(`Error launching database: ${text}`, 'error');
             }
         } catch (err) {
-            alert(`Failed to trigger database launch: ${err.message}`);
+            this.showToast(`Failed to trigger database launch: ${err.message}`, 'error');
         }
     }
 
     async restartService(name) {
-        if (!confirm(`Are you sure you want to restart service '${name}'?`)) return;
+        if (typeof confirm === 'function' && !confirm(`Are you sure you want to restart service '${name}'?`)) return;
         try {
-            let url = `${this.baseUrl}/api/v1/watchdog/restart`;
-            let res = await fetch(url, {
+            const res = await this.apiFetchRaw('/api/v1/watchdog/restart', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ name })
-            }).catch(() => null);
-            if ((!res || !res.ok) && typeof window !== 'undefined' && this.baseUrl !== window.location.origin) {
-                res = await fetch(`${window.location.origin}/api/v1/watchdog/restart`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ name })
-                }).catch(() => null);
-            }
-            if (res && res.ok) {
-                alert(`Restart triggered for service '${name}'.`);
+            });
+            if (res.ok) {
+                this.showToast(`Restart triggered for service '${name}'.`, 'success');
                 await this.loadStatus();
             } else {
-                const text = res ? await res.text() : 'Network error';
-                alert(`Error restarting service: ${text}`);
+                const text = (res.data && (res.data.error || res.data.message)) || `HTTP ${res.status || 'network error'}`;
+                this.showToast(`Error restarting service: ${text}`, 'error');
             }
         } catch (err) {
-            alert(`Failed to restart service: ${err.message}`);
+            this.showToast(`Failed to restart service: ${err.message}`, 'error');
         }
     }
 
     async restartAll() {
-        if (!confirm("Are you sure you want to restart ALL managed ecosystem services? This will cleanly shut down and rebuild everything sequentially!")) return;
+        if (typeof confirm === 'function' && !confirm("Are you sure you want to restart ALL managed ecosystem services? This will cleanly shut down and rebuild everything sequentially!")) return;
         try {
-            let url = `${this.baseUrl}/api/v1/watchdog/restart_all`;
-            let res = await fetch(url, { method: 'POST' }).catch(() => null);
-            if ((!res || !res.ok) && typeof window !== 'undefined' && this.baseUrl !== window.location.origin) {
-                res = await fetch(`${window.location.origin}/api/v1/watchdog/restart_all`, { method: 'POST' }).catch(() => null);
-            }
-            if (res && res.ok) {
-                alert("Restart sequence triggered for all services.");
+            const res = await this.apiFetchRaw('/api/v1/watchdog/restart_all', { method: 'POST' });
+            if (res.ok) {
+                this.showToast("Restart sequence triggered for all services.", 'success');
                 await this.loadStatus();
             } else {
-                alert("Restart all failed.");
+                this.showToast("Restart all failed.", 'error');
             }
         } catch (err) {
-            alert(`Failed to trigger restart all: ${err.message}`);
+            this.showToast(`Failed to trigger restart all: ${err.message}`, 'error');
         }
     }
 

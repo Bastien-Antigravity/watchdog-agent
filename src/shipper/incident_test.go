@@ -141,3 +141,19 @@ func TestNatsIncidentPublisher_PublishesPartitionedPayload(t *testing.T) {
 		t.Fatal("expected non-empty JSON payload")
 	}
 }
+
+func BenchmarkIncidentThrottler_ShouldDispatch(b *testing.B) {
+	throttler := NewIncidentThrottler(60 * time.Second)
+	entry := &ParsedErrorLog{
+		BrainID:     "obsidian-brain",
+		ServiceName: "orderbook-aggregator",
+		Filename:    "engine.go",
+		LineNumber:  "42",
+		LevelStr:    "ERROR",
+		Message:     "stream timeout",
+	}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		throttler.ShouldDispatch(entry)
+	}
+}

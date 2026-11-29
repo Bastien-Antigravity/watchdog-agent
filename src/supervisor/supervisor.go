@@ -28,6 +28,7 @@ import (
 	"os/exec"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Bastien-Antigravity/watchdog-agent/src/utils"
@@ -40,6 +41,7 @@ var (
 	activeCmdsMu            sync.Mutex
 	Services                []*Service
 	OnCircuitBreakerTripped func(svc *Service, crashCount int, window time.Duration)
+	shuttingDown            atomic.Bool
 )
 
 // -----------------------------------------------------------------------------
@@ -112,18 +114,59 @@ func BuildService(svc *Service) error {
 	return nil
 }
 
-// KillAll kills all supervised command processes clean
+// KillAll halts all supervisor restart loops and kills all supervised command processes in parallel.
 func KillAll() {
+	shuttingDown.Store(true)
+	for _, svc := range Services {
+		svc.Mu.Lock()
+		svc.Paused = true
+		svc.Mu.Unlock()
+	}
+
 	activeCmdsMu.Lock()
 	cmds := make([]*exec.Cmd, len(activeCmds))
 	copy(cmds, activeCmds)
 	activeCmdsMu.Unlock()
 
+	var wg sync.WaitGroup
 	for _, cmd := range cmds {
 		if cmd != nil && cmd.Process != nil {
-			utils.KillProcessGroup(cmd)
+			wg.Add(1)
+			go func(c *exec.Cmd) {
+				defer wg.Done()
+				utils.KillProcessGroup(c)
+			}(cmd)
 		}
 	}
+	wg.Wait()
+}
+
+// RestartAllServices unpauses all supervised services, clears crash history, and terminates active processes in parallel so the supervisor relaunches them.
+func RestartAllServices() {
+	for _, svc := range Services {
+		svc.Mu.Lock()
+		svc.Paused = false
+		svc.InCrashLoop = false
+		svc.CrashTimes = nil
+		svc.Mu.Unlock()
+	}
+
+	activeCmdsMu.Lock()
+	cmds := make([]*exec.Cmd, len(activeCmds))
+	copy(cmds, activeCmds)
+	activeCmdsMu.Unlock()
+
+	var wg sync.WaitGroup
+	for _, cmd := range cmds {
+		if cmd != nil && cmd.Process != nil {
+			wg.Add(1)
+			go func(c *exec.Cmd) {
+				defer wg.Done()
+				utils.KillProcessGroup(c)
+			}(cmd)
+		}
+	}
+	wg.Wait()
 }
 
 // PipeOutput routes logs from subprocess stdout/stderr with service prefixes
@@ -157,6 +200,10 @@ func IsPortListening(addr string, timeout time.Duration) bool {
 // MonitorAndSupervise is the supervisor runner loop
 func MonitorAndSupervise(svc *Service, baseEnv []string, localIPs map[string]bool) {
 	for {
+		if shuttingDown.Load() {
+			return
+		}
+
 		// 0. Check if supervision is paused by operator or circuit breaker
 		svc.Mu.Lock()
 		if svc.Paused {
@@ -179,6 +226,9 @@ func MonitorAndSupervise(svc *Service, baseEnv []string, localIPs map[string]boo
 			lastLogTime := time.Now()
 			waited := false
 			for {
+				if shuttingDown.Load() {
+					return
+				}
 				svc.Mu.Lock()
 				isPaused := svc.Paused
 				svc.Mu.Unlock()
@@ -236,7 +286,13 @@ func MonitorAndSupervise(svc *Service, baseEnv []string, localIPs map[string]boo
 
 				// Monitor port liveness in loop
 				for {
+					if shuttingDown.Load() {
+						return
+					}
 					time.Sleep(3 * time.Second)
+					if shuttingDown.Load() {
+						return
+					}
 					if !IsPortListening(addr, 1*time.Second) {
 						LogError(svc.Name, "NATS server on %s is no longer reachable! Re-entering supervision...", addr)
 						svc.Mu.Lock()
@@ -291,7 +347,13 @@ func MonitorAndSupervise(svc *Service, baseEnv []string, localIPs map[string]boo
 
 				// Monitor port liveness in loop
 				for {
+					if shuttingDown.Load() {
+						return
+					}
 					time.Sleep(3 * time.Second)
+					if shuttingDown.Load() {
+						return
+					}
 					if !IsPortListening(addr, 1*time.Second) {
 						LogError(svc.Name, "TimescaleDB/Postgres on %s is no longer reachable! Re-entering supervision...", addr)
 						svc.Mu.Lock()
@@ -391,6 +453,16 @@ func MonitorAndSupervise(svc *Service, baseEnv []string, localIPs map[string]boo
 		pipeWg.Wait()
 		UnregisterCmd(cmd)
 		svc.ActiveCmd.CompareAndSwap(cmd, nil)
+
+		if shuttingDown.Load() {
+			svc.Mu.Lock()
+			if svc.Cmd == cmd {
+				svc.Running = false
+				svc.Cmd = nil
+			}
+			svc.Mu.Unlock()
+			return
+		}
 
 		svc.Mu.Lock()
 		if svc.Cmd == cmd {

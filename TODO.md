@@ -36,7 +36,7 @@ The `watchdog-agent` embeds an autonomous error log shipping and incident notifi
 - [ ] **2. Behavior & Functionality Definition**:
   - [x] **Canonical Severity & Cloud JSON Support**: Aligned Go (`parser.go`), Python (`unilog`), Rust, C++, and VBA on `flexible-logger`'s 12 canonical levels (`ERROR=10`, `CRITICAL=11`) and added `parseJSONLogLine` for `NewCloudLogger`.
   - [ ] **Incident Burst & Anomaly Metrics**: Track and compute moving-average error frequency per service, tagging incidents as `BURST` when error frequency exceeds defined thresholds (e.g. >10 errors/minute).
-  - [ ] **TimescaleDB Data Retention Policy**: Add configurable automated chunk drops (e.g. `add_retention_policy('watchdog_agent.fleet_error_logs', INTERVAL '30 days')`) to prevent unbounded disk growth.
+  - [x] **TimescaleDB Data Retention Policy**: Add configurable automated chunk drops (e.g. `add_retention_policy('watchdog_agent.fleet_error_logs', INTERVAL '30 days')`) to prevent unbounded disk growth.
   - [x] **Incident Acknowledgment & State Sync**: Implemented `08-Squad-Agent` `AutoRepairCoordinator` (`watchdog_agent.fleet_incidents`, signature coalescing, on-the-fly pause/enable toggle, REST & Telegram approval/reject/resolve).
 
 - [ ] **3. Architecture & Multi-Node Topology**:
@@ -45,7 +45,7 @@ The `watchdog-agent` embeds an autonomous error log shipping and incident notifi
   - [ ] **Dashboard Integration in OpenMFE**: Add an "Error Logs & Auto-Repair" tab to the embedded OpenMFE dashboard (`mfe.js`) displaying recent hypertable rows and real-time SRE agent remediation events.
 
 - [ ] **4. Testing & Verification Matrix**:
-  - [ ] **High-Throughput Micro-Benchmarks**: Add Go benchmark suite (`BenchmarkParseLogLine`, `BenchmarkIncidentThrottler`) ensuring zero heap allocations on the hot path under 100,000 lines/sec.
+  - [x] **High-Throughput Micro-Benchmarks**: Add Go benchmark suite (`BenchmarkParseLogLine_InfoFastReject`, `BenchmarkParseLogLine_ErrorFixedFormat`, `BenchmarkIncidentThrottler_ShouldDispatch`) measuring fast non-error rejection and hot-path allocations.
   - [ ] **Chaos & Network Partition Integration Test**: Implement automated chaos test injecting database connection drops mid-batch alongside live TimescaleDB (`offline DB` cursor freeze covered by `TestShipper_OfflineDB_OffsetsFreeze`).
   - [ ] **End-to-End Container Test**: Add an end-to-end integration test spinning up `timescale-db`, generating multi-service log files, and asserting correct row insertion into `watchdog_agent.fleet_error_logs`.
   - [x] **Auto-Repair Unit & Worktree Drill**: Implemented comprehensive `watchdog-agent` shipper/incident/config unit suite (`go test ./...`) and `08-Squad-Agent/tests/test_autorepair.py` (NATS publish/subscribe, signature coalescing, on-the-fly toggle, isolated `/tmp` worktree verification, 3-strike circuit breaker, and REST routes).

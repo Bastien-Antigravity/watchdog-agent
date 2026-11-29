@@ -12,14 +12,14 @@ The `watchdog-agent` is a modular, cross-platform Go-based supervisor that coord
 - **Live Address Resolution**: Resolves service IP and port dynamically via `svc.ResolveAddr()` against `AppConfig`'s `LiveConfig` atomic pointer (`service_addresses` registry and live capability overrides) during supervision, dependency checks, port pruning, and telemetry probes.
 - **Dependency Topological Ordering**: Validates dependency graphs at startup to detect loop deadlocks and missing services, blocking process launch until sibling dependencies are healthy.
 - **Multi-Node Autonomous Filtering**: Uses `utils.IsLocal(svc.IP)` to automatically supervise only services assigned to the local node, skipping remote nodes (cloud VPS or external machines) without requiring distinct configs.
-- **Dynamic NATS & Bus Management**: Dynamically launches and binds `nats-server` to configured IPs and ports (`-a <ip> -p <port> -c <config> -js`), maintaining parity across native and container stacks.
+- **Dynamic NATS & Bus Management**: Dynamically launches and binds `nats-server` to configured IPs and ports (`-js -sd <store_dir> -p <port> -a <ip> -m <http_port> -n <server_name>`), maintaining parity across native and container stacks.
 - **Cross-Platform Port Pruning**: Automatically detects and terminates orphaned processes occupying target ports using native group/tree termination (Unix process groups and Windows `taskkill`).
-- **Telemetry Integration**: Periodically pings external dependencies (**TimescaleDB**, **NATS**, and **RAG MCP Server**) to verify connectivity, reporting statuses on the dashboard.
+- **Telemetry Integration**: Periodically pings external dependencies (**TimescaleDB**, **NATS**, and **RAG MCP Server**) concurrently to verify connectivity, reporting statuses on the dashboard.
 - **Dynamic Tele-Remote Bus**: Connects to `tele-remote` on port `1863` via gRPC to publish dynamic menus and bot controls.
 - **Auto-Boot & Remote DB Launch**: Supports triggering cross-platform database startups (Docker, macOS Brew, Linux systemd, Windows Services) both automatically at boot and on-demand from the web UI.
 - **OpenMFE Web Dashboard**: Serves a dynamic loader script with integrated cache-busting and client-side reload headers.
 - **Single-Instance Locking**: Obtains a secure file lock on `.watchdog-agent.lock` using Unix `Flock` or Windows exclusive `CreateFile` calls.
-- **Autonomous Fleet Error Log Shipper**: Background tailer that autonomously discovers microservice log files across Docker volumes (`/var/log/fleet`) and native workspaces (`*/logs/*.log`), parses standard 8-column log lines with zero heap allocations, filters entries with severity `level >= ERROR`, and ingests them in batch transactions into the TimescaleDB `fleet_error_logs` hypertable. Maintains checkpoint persistence in `.shipper_offsets.json` with file truncation/rotation detection and offset-freeze resilience during database downtime.
+- **Autonomous Fleet Error Log Shipper**: Background tailer that autonomously discovers microservice log files across Docker volumes (`/var/log/fleet`) and native workspaces (`*/logs/*.log`), parses standard 8-column log lines with a fast non-error rejection path (`BenchmarkParseLogLine_InfoFastReject`), filters entries with severity `level >= ERROR`, and ingests them in batch transactions into the TimescaleDB `fleet_error_logs` hypertable. Maintains `fsync`-backed checkpoint persistence in `.shipper_offsets.json` with file truncation/rotation detection and offset-freeze resilience during database downtime.
 
 ## 📖 Documentation
 
@@ -56,4 +56,4 @@ Environment Variable Overrides:
 
 ---
 
-*Version: v0.0.1 (See main.go)*
+*Version: Resolved from `VERSION.txt` via `cfg.GetVersion()`*

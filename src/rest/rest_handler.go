@@ -8,8 +8,8 @@ package rest
 //
 // DATA FLOW:
 // 1. Receives incoming HTTP requests on port 9095.
-// 2. Dispatches GET /api/v1/status, /api/v1/health, and /api/v1/mfe.js.
-// 3. Dispatches POST /api/v1/services/{name}/restart commands to controller.
+// 2. Dispatches GET /api/v1/status, /api/v1/contracts, and /static/mfe.js.
+// 3. Dispatches POST /api/v1/watchdog/{restart,restart_all,pause,resume} and /api/v1/postgres/start.
 // 4. Returns JSON responses with CORS headers and status codes.
 //
 // KEY PARAMETERS:
@@ -24,10 +24,11 @@ import (
 	"net/http"
 	"time"
 
-	toolbox_config "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/config"
-	unilog_interfaces "github.com/Bastien-Antigravity/universal-logger/src/interfaces"
 	"github.com/Bastien-Antigravity/watchdog-agent/src/core"
 	"github.com/Bastien-Antigravity/watchdog-agent/src/supervisor"
+
+	toolbox_config "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/config"
+	unilog_interfaces "github.com/Bastien-Antigravity/universal-logger/src/interfaces"
 )
 
 //go:embed mfe.js
@@ -71,23 +72,10 @@ func (h *RESTHandler) RegisterRoutes(mux *http.ServeMux) {
 		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
 		w.Header().Set("Pragma", "no-cache")
 		w.Header().Set("Expires", "0")
-		w.Write([]byte(mfeJS))
+		_, _ = w.Write([]byte(mfeJS))
 	}
 	mux.HandleFunc("/static/js/mfe-loader.js", mfeHandler)
 	mux.HandleFunc("/static/mfe.js", mfeHandler)
-}
-
-type httpStatusResponse struct {
-	Healthy           bool                 `json:"healthy"`
-	Status            string               `json:"status"`
-	Version           string               `json:"version"`
-	Timestamp         int64                `json:"timestamp"`
-	UptimeSeconds     int64                `json:"uptime_seconds"`
-	Services          []core.ServiceStatus `json:"services"`
-	PostgresConnected bool                 `json:"postgres_connected"`
-	PostgresAddr      string               `json:"postgres_addr"`
-	RAGMCPConnected   bool                 `json:"rag_mcp_connected"`
-	RAGMCPAddr        string               `json:"rag_mcp_addr"`
 }
 
 func (h *RESTHandler) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -98,7 +86,7 @@ func (h *RESTHandler) handleStatus(w http.ResponseWriter, r *http.Request) {
 
 	statusInfo, err := h.control.GetStatus(r.Context())
 	if err != nil {
-		h.sendJSON(w, httpStatusResponse{
+		h.sendJSON(w, core.WatchdogStatusInfo{
 			Healthy:   false,
 			Status:    "Error",
 			Timestamp: time.Now().Unix(),
@@ -106,18 +94,7 @@ func (h *RESTHandler) handleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.sendJSON(w, httpStatusResponse{
-		Healthy:           statusInfo.Healthy,
-		Status:            statusInfo.Status,
-		Version:           statusInfo.Version,
-		Timestamp:         statusInfo.Timestamp,
-		UptimeSeconds:     statusInfo.UptimeSeconds,
-		Services:          statusInfo.Services,
-		PostgresConnected: statusInfo.PostgresConnected,
-		PostgresAddr:      statusInfo.PostgresAddr,
-		RAGMCPConnected:   statusInfo.RAGMCPConnected,
-		RAGMCPAddr:        statusInfo.RAGMCPAddr,
-	})
+	h.sendJSON(w, statusInfo)
 }
 
 type httpRestartRequest struct {
@@ -246,7 +223,7 @@ func (h *RESTHandler) handleResumeService(w http.ResponseWriter, r *http.Request
 
 func (h *RESTHandler) sendJSON(w http.ResponseWriter, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(data)
+	_ = json.NewEncoder(w).Encode(data)
 }
 
 // Handler returns HTTP multiplexer wrapped in CORS
@@ -289,18 +266,4 @@ func (h *RESTHandler) handleStartPostgres(w http.ResponseWriter, r *http.Request
 		Message:   "Postgres launch process triggered in background",
 		Timestamp: time.Now().UTC().Unix(),
 	})
-}
-
-// StartServer launches HTTP REST API server on the exact configured host:port address.
-func (h *RESTHandler) StartServer(addr string) (*http.Server, error) {
-	h.logger.Info("Starting REST management server on %s", addr)
-
-	server := &http.Server{
-		Addr:         addr,
-		Handler:      h.Handler(),
-		ReadTimeout:  5 * time.Second,
-		WriteTimeout: 10 * time.Second,
-	}
-
-	return server, server.ListenAndServe()
 }

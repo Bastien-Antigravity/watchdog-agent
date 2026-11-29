@@ -22,12 +22,13 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Bastien-Antigravity/watchdog-agent/src/shipper"
+	"github.com/Bastien-Antigravity/watchdog-agent/src/supervisor"
+
 	toolbox_config "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/config"
 	toolbox_messaging "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/messaging"
 	toolbox_spec "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/spec"
 	toolbox_utils "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/utils"
-	"github.com/Bastien-Antigravity/watchdog-agent/src/server"
-	"github.com/Bastien-Antigravity/watchdog-agent/src/shipper"
 )
 
 // -----------------------------------------------------------------------------
@@ -225,10 +226,19 @@ func (h *RESTHandler) handleContracts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	version := ""
+	if h.appConfig != nil {
+		version = h.appConfig.GetVersion()
+	}
+
 	var svcNames []string
-	version := server.ServerVersion
-	if statusInfo, err := h.control.GetStatus(r.Context()); err == nil {
-		if statusInfo.Version != "" {
+	if len(supervisor.Services) > 0 {
+		svcNames = make([]string, 0, len(supervisor.Services))
+		for _, svc := range supervisor.Services {
+			svcNames = append(svcNames, svc.Name)
+		}
+	} else if statusInfo, err := h.control.GetStatus(r.Context()); err == nil {
+		if version == "" && statusInfo.Version != "" {
 			version = statusInfo.Version
 		}
 		for _, svc := range statusInfo.Services {

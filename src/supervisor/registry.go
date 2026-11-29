@@ -27,14 +27,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/config"
 	"github.com/Bastien-Antigravity/watchdog-agent/src/utils"
+
+	toolbox_config "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/config"
 )
 
 // -----------------------------------------------------------------------------
 
 // RegisterServices initializes the topology registry slice of managed services
-func RegisterServices(rootDir, defaultHost string, cfg *config.AppConfig) {
+func RegisterServices(rootDir, defaultHost string, cfg *toolbox_config.AppConfig) {
 	AppConfig = cfg
 	exeExt := ""
 	if runtime.GOOS == "windows" {
@@ -360,7 +361,7 @@ func RegisterServices(rootDir, defaultHost string, cfg *config.AppConfig) {
 	}
 }
 
-func resolveServiceAddr(cfg *config.AppConfig, capName string, defaultIP, defaultPort string) (string, string) {
+func resolveServiceAddr(cfg *toolbox_config.AppConfig, capName string, defaultIP, defaultPort string) (string, string) {
 	// Special Case for RAG Engine MCP address resolution
 	if capName == "rag_engine" && defaultPort == "8090" {
 		if capMap, ok := cfg.Capabilities["rag_engine"].(map[string]interface{}); ok {

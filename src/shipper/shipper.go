@@ -69,6 +69,8 @@ type LogShipper struct {
 	reconnAttempt  int
 	cachedFiles    []string
 	lastDiscovery  time.Time
+	cancel         context.CancelFunc
+	wg             sync.WaitGroup
 }
 
 // -----------------------------------------------------------------------------
@@ -360,7 +362,9 @@ func (s *LogShipper) ScanAndShip(ctx context.Context) (int, error) {
 		changed = true
 	}
 	if changed {
-		_ = s.cm.Save()
+		if saveErr := s.cm.Save(); saveErr != nil && s.logger != nil {
+			s.logger.Warning("LogShipper : Failed to persist checkpoint offsets: %v", saveErr)
+		}
 	}
 
 	// Best-effort non-blocking Squad Agent notification after durable DB commit.
@@ -382,13 +386,21 @@ func (s *LogShipper) Start(ctx context.Context) {
 		return
 	}
 
+	runCtx, cancel := context.WithCancel(ctx)
+	s.mu.Lock()
+	s.cancel = cancel
+	s.mu.Unlock()
+
+	s.wg.Add(1)
 	go func() {
+		defer s.wg.Done()
+		defer cancel()
 		ticker := time.NewTicker(s.cfg.PollInterval)
 		defer ticker.Stop()
 
 		for {
 			select {
-			case <-ctx.Done():
+			case <-runCtx.Done():
 				s.running.Store(false)
 				if s.db != nil {
 					_ = s.db.Close()
@@ -396,12 +408,12 @@ func (s *LogShipper) Start(ctx context.Context) {
 				return
 			case <-ticker.C:
 				for {
-					shipped, err := s.ScanAndShip(ctx)
+					shipped, err := s.ScanAndShip(runCtx)
 					if err != nil || shipped < s.cfg.MaxBatchSize {
 						break
 					}
 					select {
-					case <-ctx.Done():
+					case <-runCtx.Done():
 						s.running.Store(false)
 						if s.db != nil {
 							_ = s.db.Close()
@@ -413,4 +425,16 @@ func (s *LogShipper) Start(ctx context.Context) {
 			}
 		}
 	}()
+}
+
+// Stop cancels the background shipper loop and waits for in-flight DB transactions and cleanup to complete.
+func (s *LogShipper) Stop() error {
+	s.mu.Lock()
+	cancel := s.cancel
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	s.wg.Wait()
+	return nil
 }

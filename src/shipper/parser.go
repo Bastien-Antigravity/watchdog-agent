@@ -104,20 +104,21 @@ func ComputeEventHash(brainID, filePath string, lineOffset int64, entry *ParsedE
 // ParseLogLine attempts to parse a standardized 8-column or cloud JSON log line.
 // Returns (log, true) strictly for canonical ERROR (10) and CRITICAL (11) entries.
 func ParseLogLine(line string) (*ParsedErrorLog, bool) {
-	trimmed := strings.TrimSpace(sanitizeLogText(line))
-	if len(trimmed) == 0 {
+	rawTrimmed := strings.TrimSpace(line)
+	if len(rawTrimmed) == 0 {
 		return nil, false
 	}
 
-	// Containerized flexible-logger cloud profile writes JSONSerializer LogEntry lines.
-	if trimmed[0] == '{' {
+	// Fast zero-alloc guard before UTF-8 sanitization so 99%+ INFO/DEBUG/WARNING lines exit immediately.
+	if rawTrimmed[0] == '{' {
+		trimmed := strings.TrimSpace(sanitizeLogText(rawTrimmed))
 		return parseJSONLogLine(trimmed)
 	}
-
-	// Fast substring guard before column slicing or regex matching.
-	if !strings.Contains(trimmed, "ERROR") && !strings.Contains(trimmed, "CRITICAL") {
+	if !strings.Contains(rawTrimmed, "ERROR") && !strings.Contains(rawTrimmed, "CRITICAL") {
 		return nil, false
 	}
+
+	trimmed := strings.TrimSpace(sanitizeLogText(rawTrimmed))
 
 	// Fixed-width columns: ts[0:33] host[34:46] svc[47:69] level[70:80] file[81:101] func[102:127] line[128:134] msg[135:]
 	if len(trimmed) >= 135 {

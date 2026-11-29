@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -43,6 +44,9 @@ type BusClient struct {
 	hostname      string
 	logger        toolbox_logger.Logger
 	conn          atomic.Pointer[nats.Conn]
+	mu            sync.Mutex
+	cancel        context.CancelFunc
+	wg            sync.WaitGroup
 }
 
 // -----------------------------------------------------------------------------
@@ -90,11 +94,19 @@ func (b *BusClient) Publish(subject string, data []byte) error {
 // Start connects to NATS asynchronously with conn_manager backoff and optionally
 // publishes periodic node heartbeats until ctx is canceled.
 func (b *BusClient) Start(ctx context.Context, publishHeartbeats bool) {
+	runCtx, cancel := context.WithCancel(ctx)
+	b.mu.Lock()
+	b.cancel = cancel
+	b.wg.Add(1)
+	b.mu.Unlock()
+	defer b.wg.Done()
+	defer cancel()
+
 	reconnStrategy := toolbox_conn.NewCriticalStrategy(b.logger)
 
 	var nc *nats.Conn
 	for attempt := 0; ; attempt++ {
-		if ctx.Err() != nil {
+		if runCtx.Err() != nil {
 			return
 		}
 		conn, err := messaging.Connect(&b.natsCfg, b.logger)
@@ -105,7 +117,7 @@ func (b *BusClient) Start(ctx context.Context, publishHeartbeats bool) {
 		delay := reconnStrategy.GetNextDelay(attempt)
 		supervisor.LogError("watchdog", "Failed to connect to NATS control plane (%v); retrying in %v...", err, delay)
 		select {
-		case <-ctx.Done():
+		case <-runCtx.Done():
 			return
 		case <-time.After(delay):
 		}
@@ -119,7 +131,7 @@ func (b *BusClient) Start(ctx context.Context, publishHeartbeats bool) {
 	}()
 
 	if !publishHeartbeats {
-		<-ctx.Done()
+		<-runCtx.Done()
 		return
 	}
 
@@ -129,7 +141,7 @@ func (b *BusClient) Start(ctx context.Context, publishHeartbeats bool) {
 
 	for {
 		select {
-		case <-ctx.Done():
+		case <-runCtx.Done():
 			return
 		case <-ticker.C:
 			if nc.Status() != nats.CONNECTED {
@@ -141,6 +153,18 @@ func (b *BusClient) Start(ctx context.Context, publishHeartbeats bool) {
 			}
 		}
 	}
+}
+
+// Stop cancels the NATS control plane loop and waits for connection teardown to finish.
+func (b *BusClient) Stop() error {
+	b.mu.Lock()
+	cancel := b.cancel
+	b.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	b.wg.Wait()
+	return nil
 }
 
 // -----------------------------------------------------------------------------

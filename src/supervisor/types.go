@@ -21,7 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/config"
+	toolbox_config "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/config"
 	unilog_ifaces "github.com/Bastien-Antigravity/universal-logger/src/interfaces"
 )
 
@@ -29,7 +29,7 @@ import (
 
 var (
 	Logger    unilog_ifaces.Logger
-	AppConfig *config.AppConfig
+	AppConfig *toolbox_config.AppConfig
 )
 
 // -----------------------------------------------------------------------------
@@ -49,7 +49,7 @@ const (
 	ColorReset        = "\033[0m"
 )
 
-// Service represents a managed service configurations
+// Service represents a managed service configuration.
 type Service struct {
 	Name         string
 	CapName      string
@@ -75,13 +75,17 @@ type Service struct {
 }
 
 // ResolveAddr dynamically resolves the live IP and Port from AppConfig's atomic LiveConfig,
-// falling back to the service's baseline IP and Port.
+// falling back safely to the service's baseline IP and Port.
 func (svc *Service) ResolveAddr() (string, string) {
+	svc.Mu.Lock()
+	baseIP, basePort := svc.IP, svc.Port
+	svc.Mu.Unlock()
+
 	if AppConfig != nil && svc.CapName != "" && svc.Name != "rag-dashboard" {
-		ip, port := resolveServiceAddr(AppConfig, svc.CapName, svc.IP, svc.Port)
+		ip, port := resolveServiceAddr(AppConfig, svc.CapName, baseIP, basePort)
 		if ip != "" && port != "" {
 			return ip, port
 		}
 	}
-	return svc.IP, svc.Port
+	return baseIP, basePort
 }

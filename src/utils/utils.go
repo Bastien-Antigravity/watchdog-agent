@@ -86,11 +86,6 @@ func IsLocal(ip string, localIPs map[string]bool) bool {
 	return localIPs[ip]
 }
 
-// IsLocalIP is an alias for IsLocal
-func IsLocalIP(ip string, localIPs map[string]bool) bool {
-	return IsLocal(ip, localIPs)
-}
-
 // FindPythonCmd locates python3 or python command in virtual environment or system fallback
 func FindPythonCmd(dir string) string {
 	// 1. Unix standard venv
