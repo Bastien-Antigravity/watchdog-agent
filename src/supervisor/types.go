@@ -65,13 +65,26 @@ type Service struct {
 	Cmd          *exec.Cmd
 	ActiveCmd    atomic.Pointer[exec.Cmd]
 	Running      bool
-	Paused       bool          // when true, supervisor loop does not auto-restart process
-	InCrashLoop  bool          // true if tripped by circuit breaker
-	CrashTimes   []time.Time   // history of recent crash timestamps
-	MaxCrashes   int           // crash threshold count (default 3)
-	CrashWindow  time.Duration // window for crash counting (default 30s)
-	RestartDelay time.Duration // delay before restarting (default 3s)
-	Mu           sync.Mutex
+	Paused           bool          // when true, supervisor loop does not auto-restart process
+	InCrashLoop      bool          // true if tripped by circuit breaker
+	CrashTimes       []time.Time   // history of recent crash timestamps
+	MaxCrashes       int           // crash threshold count (default 3)
+	CrashWindow      time.Duration // window for crash counting (default 30s)
+	RestartDelay     time.Duration // base delay before restarting (default 3s)
+	MaxBackoff       time.Duration // upper bound for exponential & half-open backoff (default 60s)
+	HalfOpenProbeAt  time.Time     // next scheduled automatic half-open recovery probe time
+	HalfOpenAttempts int           // consecutive failed half-open recovery probes
+	HealthURL        string        // optional HTTP health endpoint replacing raw TCP port polling
+	Mu               sync.Mutex
+}
+
+// ResetCrashLoopLocked resets circuit breaker crash history and half-open probe state.
+// Caller must hold svc.Mu.
+func (svc *Service) ResetCrashLoopLocked() {
+	svc.InCrashLoop = false
+	svc.CrashTimes = nil
+	svc.HalfOpenProbeAt = time.Time{}
+	svc.HalfOpenAttempts = 0
 }
 
 // ResolveAddr dynamically resolves the live IP and Port from AppConfig's atomic LiveConfig,

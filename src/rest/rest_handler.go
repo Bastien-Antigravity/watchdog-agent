@@ -102,9 +102,20 @@ type httpRestartRequest struct {
 }
 
 type httpControlResponse struct {
-	Success   bool   `json:"success"`
-	Message   string `json:"message"`
-	Timestamp int64  `json:"timestamp"`
+	Success      bool   `json:"success"`
+	Message      string `json:"message"`
+	Timestamp    int64  `json:"timestamp"`
+	TimestampUTC string `json:"timestamp_utc"`
+}
+
+func newWatchdogControlResponse(success bool, message string) httpControlResponse {
+	now := time.Now().UTC()
+	return httpControlResponse{
+		Success:      success,
+		Message:      message,
+		Timestamp:    now.Unix(),
+		TimestampUTC: now.Format(time.RFC3339),
+	}
 }
 
 func (h *RESTHandler) handleRestartService(w http.ResponseWriter, r *http.Request) {
@@ -122,19 +133,11 @@ func (h *RESTHandler) handleRestartService(w http.ResponseWriter, r *http.Reques
 	err := h.control.RestartService(r.Context(), req.Name)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
-		h.sendJSON(w, httpControlResponse{
-			Success:   false,
-			Message:   fmt.Sprintf("Failed to restart service: %v", err),
-			Timestamp: time.Now().Unix(),
-		})
+		h.sendJSON(w, newWatchdogControlResponse(false, fmt.Sprintf("Failed to restart service: %v", err)))
 		return
 	}
 
-	h.sendJSON(w, httpControlResponse{
-		Success:   true,
-		Message:   fmt.Sprintf("Service '%s' restart triggered successfully", req.Name),
-		Timestamp: time.Now().Unix(),
-	})
+	h.sendJSON(w, newWatchdogControlResponse(true, fmt.Sprintf("Service '%s' restart triggered successfully", req.Name)))
 }
 
 func (h *RESTHandler) handleRestartAll(w http.ResponseWriter, r *http.Request) {
@@ -146,19 +149,11 @@ func (h *RESTHandler) handleRestartAll(w http.ResponseWriter, r *http.Request) {
 	err := h.control.RestartAll(r.Context())
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
-		h.sendJSON(w, httpControlResponse{
-			Success:   false,
-			Message:   fmt.Sprintf("Failed to restart all services: %v", err),
-			Timestamp: time.Now().Unix(),
-		})
+		h.sendJSON(w, newWatchdogControlResponse(false, fmt.Sprintf("Failed to restart all services: %v", err)))
 		return
 	}
 
-	h.sendJSON(w, httpControlResponse{
-		Success:   true,
-		Message:   "Restart all services triggered successfully",
-		Timestamp: time.Now().Unix(),
-	})
+	h.sendJSON(w, newWatchdogControlResponse(true, "Restart all services triggered successfully"))
 }
 
 func (h *RESTHandler) handlePauseService(w http.ResponseWriter, r *http.Request) {
@@ -176,19 +171,11 @@ func (h *RESTHandler) handlePauseService(w http.ResponseWriter, r *http.Request)
 	err := h.control.PauseService(r.Context(), req.Name)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
-		h.sendJSON(w, httpControlResponse{
-			Success:   false,
-			Message:   fmt.Sprintf("Failed to pause service: %v", err),
-			Timestamp: time.Now().Unix(),
-		})
+		h.sendJSON(w, newWatchdogControlResponse(false, fmt.Sprintf("Failed to pause service: %v", err)))
 		return
 	}
 
-	h.sendJSON(w, httpControlResponse{
-		Success:   true,
-		Message:   fmt.Sprintf("Supervision for service '%s' paused successfully", req.Name),
-		Timestamp: time.Now().Unix(),
-	})
+	h.sendJSON(w, newWatchdogControlResponse(true, fmt.Sprintf("Supervision for service '%s' paused successfully", req.Name)))
 }
 
 func (h *RESTHandler) handleResumeService(w http.ResponseWriter, r *http.Request) {
@@ -206,19 +193,11 @@ func (h *RESTHandler) handleResumeService(w http.ResponseWriter, r *http.Request
 	err := h.control.ResumeService(r.Context(), req.Name)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
-		h.sendJSON(w, httpControlResponse{
-			Success:   false,
-			Message:   fmt.Sprintf("Failed to resume service: %v", err),
-			Timestamp: time.Now().Unix(),
-		})
+		h.sendJSON(w, newWatchdogControlResponse(false, fmt.Sprintf("Failed to resume service: %v", err)))
 		return
 	}
 
-	h.sendJSON(w, httpControlResponse{
-		Success:   true,
-		Message:   fmt.Sprintf("Supervision for service '%s' resumed successfully", req.Name),
-		Timestamp: time.Now().Unix(),
-	})
+	h.sendJSON(w, newWatchdogControlResponse(true, fmt.Sprintf("Supervision for service '%s' resumed successfully", req.Name)))
 }
 
 func (h *RESTHandler) sendJSON(w http.ResponseWriter, data interface{}) {
@@ -251,19 +230,11 @@ func (h *RESTHandler) handleStartPostgres(w http.ResponseWriter, r *http.Request
 
 	statusInfo, err := h.control.GetStatus(r.Context())
 	if err != nil || statusInfo.PostgresAddr == "" {
-		h.sendJSON(w, httpControlResponse{
-			Success:   false,
-			Message:   "Postgres address not resolved from capability configurations",
-			Timestamp: time.Now().UTC().Unix(),
-		})
+		h.sendJSON(w, newWatchdogControlResponse(false, "Postgres address not resolved from capability configurations"))
 		return
 	}
 
 	go supervisor.LaunchPostgresAttempt(statusInfo.PostgresAddr)
 
-	h.sendJSON(w, httpControlResponse{
-		Success:   true,
-		Message:   "Postgres launch process triggered in background",
-		Timestamp: time.Now().UTC().Unix(),
-	})
+	h.sendJSON(w, newWatchdogControlResponse(true, "Postgres launch process triggered in background"))
 }

@@ -102,11 +102,13 @@ func (c *Controller) GetStatus(ctx context.Context) (core.WatchdogStatusInfo, er
 		Deps:        []string{},
 	})
 
+	now := time.Now().UTC()
 	return core.WatchdogStatusInfo{
 		Healthy:           true,
 		Status:            "Running",
 		Version:           c.version,
-		Timestamp:         time.Now().Unix(),
+		Timestamp:         now.Unix(),
+		TimestampUTC:      now.Format(time.RFC3339),
 		UptimeSeconds:     int64(time.Since(c.startTime).Seconds()),
 		Services:          statuses,
 		PostgresConnected: pgConnected,
@@ -131,8 +133,7 @@ func (c *Controller) RestartService(ctx context.Context, name string) error {
 
 	svc.Mu.Lock()
 	svc.Paused = false
-	svc.InCrashLoop = false
-	svc.CrashTimes = nil
+	svc.ResetCrashLoopLocked()
 	activeCmd := svc.ActiveCmd.Swap(nil)
 	if activeCmd == nil && svc.Running && svc.Cmd != nil {
 		activeCmd = svc.Cmd
@@ -170,6 +171,7 @@ func (c *Controller) PauseService(ctx context.Context, name string) error {
 
 	svc.Mu.Lock()
 	svc.Paused = true
+	svc.ResetCrashLoopLocked()
 	supervisor.LogInfo("watchdog", "Supervision for service '%s' paused by operator.", svc.Name)
 	activeCmd := svc.ActiveCmd.Swap(nil)
 	if activeCmd == nil && svc.Running && svc.Cmd != nil {
@@ -201,8 +203,7 @@ func (c *Controller) ResumeService(ctx context.Context, name string) error {
 	defer svc.Mu.Unlock()
 
 	svc.Paused = false
-	svc.InCrashLoop = false
-	svc.CrashTimes = nil
+	svc.ResetCrashLoopLocked()
 	supervisor.LogInfo("watchdog", "Supervision for service '%s' resumed by operator.", svc.Name)
 
 	return nil

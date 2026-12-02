@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	unilog_interfaces "github.com/Bastien-Antigravity/universal-logger/src/interfaces"
 	"github.com/Bastien-Antigravity/watchdog-agent/src/core"
@@ -103,5 +104,8 @@ func TestWatchdogHandlerPauseResumeEndpoints(t *testing.T) {
 	var resumeResp httpControlResponse
 	if err := json.NewDecoder(resumeRr.Body).Decode(&resumeResp); err != nil || !resumeResp.Success {
 		t.Fatalf("expected successful resume response, got %+v (err: %v)", resumeResp, err)
+	}
+	if _, err := time.Parse(time.RFC3339, resumeResp.TimestampUTC); err != nil {
+		t.Fatalf("expected RFC3339 timestamp_utc on watchdog resume response, got %q: %v", resumeResp.TimestampUTC, err)
 	}
 }

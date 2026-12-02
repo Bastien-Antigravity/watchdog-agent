@@ -175,6 +175,7 @@ func RegisterServices(rootDir, defaultHost string, cfg *toolbox_config.AppConfig
 	defaultMaxCrashes := 3
 	defaultCrashWindow := 30 * time.Second
 	defaultRestartDelay := 3 * time.Second
+	defaultMaxBackoff := 60 * time.Second
 
 	var cbOverrides map[string]interface{}
 	if capMap, ok := cfg.Capabilities["watchdog_agent"].(map[string]interface{}); ok {
@@ -188,6 +189,9 @@ func RegisterServices(rootDir, defaultHost string, cfg *toolbox_config.AppConfig
 			if rd := mapInt(cb, "restart_delay_sec"); rd > 0 {
 				defaultRestartDelay = time.Duration(rd) * time.Second
 			}
+			if mb := mapInt(cb, "max_backoff_sec"); mb > 0 {
+				defaultMaxBackoff = time.Duration(mb) * time.Second
+			}
 			if svcs, ok := cb["services"].(map[string]interface{}); ok {
 				cbOverrides = svcs
 			}
@@ -199,6 +203,7 @@ func RegisterServices(rootDir, defaultHost string, cfg *toolbox_config.AppConfig
 		svc.MaxCrashes = defaultMaxCrashes
 		svc.CrashWindow = defaultCrashWindow
 		svc.RestartDelay = defaultRestartDelay
+		svc.MaxBackoff = defaultMaxBackoff
 
 		// Apply per-service overrides if configured (e.g. tele_remote vs rag_engine)
 		normName := strings.ReplaceAll(svc.Name, "-", "_")
@@ -218,6 +223,9 @@ func RegisterServices(rootDir, defaultHost string, cfg *toolbox_config.AppConfig
 				}
 				if rd := mapInt(svcMap, "restart_delay_sec"); rd > 0 {
 					svc.RestartDelay = time.Duration(rd) * time.Second
+				}
+				if mb := mapInt(svcMap, "max_backoff_sec"); mb > 0 {
+					svc.MaxBackoff = time.Duration(mb) * time.Second
 				}
 			}
 		} else {
@@ -255,7 +263,7 @@ func RegisterServices(rootDir, defaultHost string, cfg *toolbox_config.AppConfig
 
 		svc.IP, svc.Port = resolveServiceAddr(cfg, svc.CapName, defaultHost, defaultPort)
 		if svc.Name == "nats-server" {
-			httpPort := "8222"
+			httpPort := ""
 			serverName := "nats-server"
 			storeDir := filepath.Join(rootDir, "docker-deployment", "data", "jetstream")
 
@@ -298,7 +306,10 @@ func RegisterServices(rootDir, defaultHost string, cfg *toolbox_config.AppConfig
 				tlsEnabled = true
 			}
 
-			args := []string{"-js", "-sd", storeDir, "-p", svc.Port, "-a", svc.IP, "-m", httpPort, "-n", serverName}
+			args := []string{"-js", "-sd", storeDir, "-p", svc.Port, "-a", svc.IP, "-n", serverName}
+			if httpPort != "" {
+				args = append(args, "-m", httpPort)
+			}
 			if tlsEnabled {
 				args = append(args, "--tls")
 				if tlsCert != "" {
@@ -324,6 +335,16 @@ func RegisterServices(rootDir, defaultHost string, cfg *toolbox_config.AppConfig
 				}
 			}
 			svc.RunArgs = args
+			if httpPort != "" && !tlsEnabled {
+				svc.HealthURL = fmt.Sprintf("http://%s/healthz", net.JoinHostPort(svc.IP, httpPort))
+			}
+		}
+		if svc.Name == "config-server" {
+			if capMap, ok := cfg.Capabilities["config_server"].(map[string]interface{}); ok {
+				if restPort := mapString(capMap, "rest_port"); restPort != "" {
+					svc.HealthURL = fmt.Sprintf("http://%s/api/v1/status", net.JoinHostPort(svc.IP, restPort))
+				}
+			}
 		}
 		if svc.Name == "rag-dashboard" {
 			if capMap, ok := cfg.Capabilities["rag_engine"].(map[string]interface{}); ok {

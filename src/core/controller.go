@@ -36,6 +36,7 @@ type WatchdogStatusInfo struct {
 	Status            string          `json:"status"`
 	Version           string          `json:"version"`
 	Timestamp         int64           `json:"timestamp"`
+	TimestampUTC      string          `json:"timestamp_utc"`
 	UptimeSeconds     int64           `json:"uptime_seconds"`
 	Services          []ServiceStatus `json:"services"`
 	PostgresConnected bool            `json:"postgres_connected"`

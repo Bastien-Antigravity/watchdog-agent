@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"runtime"
@@ -33,6 +34,9 @@ import (
 
 	"github.com/Bastien-Antigravity/watchdog-agent/src/utils"
 )
+
+// MaxLogLineBytes caps a single piped subprocess stdout/stderr line to bound memory.
+const MaxLogLineBytes = 64 * 1024
 
 // -----------------------------------------------------------------------------
 
@@ -146,8 +150,7 @@ func RestartAllServices() {
 	for _, svc := range Services {
 		svc.Mu.Lock()
 		svc.Paused = false
-		svc.InCrashLoop = false
-		svc.CrashTimes = nil
+		svc.ResetCrashLoopLocked()
 		svc.Mu.Unlock()
 	}
 
@@ -169,22 +172,68 @@ func RestartAllServices() {
 	wg.Wait()
 }
 
-// PipeOutput routes logs from subprocess stdout/stderr with service prefixes
+// PipeOutput routes logs from subprocess stdout/stderr with service prefixes,
+// capping individual lines at MaxLogLineBytes to prevent unbounded memory growth.
 func PipeOutput(name, colorCode string, reader io.Reader) {
-	r := bufio.NewReader(reader)
+	pipeOutputToWriter(os.Stdout, name, colorCode, reader, MaxLogLineBytes)
+}
+
+func pipeOutputToWriter(w io.Writer, name, colorCode string, reader io.Reader, maxLineBytes int) {
+	if maxLineBytes <= 0 {
+		maxLineBytes = MaxLogLineBytes
+	}
+	r := bufio.NewReaderSize(reader, maxLineBytes)
 	for {
-		line, err := r.ReadString('\n')
-		if len(line) > 0 {
-			// strip trailing newline if present
-			if line[len(line)-1] == '\n' {
-				line = line[:len(line)-1]
+		lineBuf := make([]byte, 0, 256)
+		truncated := false
+		var readErr error
+
+		for {
+			frag, err := r.ReadSlice('\n')
+			if !truncated && len(frag) > 0 {
+				remaining := maxLineBytes - len(lineBuf)
+				if len(frag) > remaining {
+					lineBuf = append(lineBuf, frag[:remaining]...)
+					truncated = true
+				} else {
+					lineBuf = append(lineBuf, frag...)
+				}
 			}
-			fmt.Printf("%s[%s]%s %s\n", colorCode, name, ColorReset, line)
+			if err != bufio.ErrBufferFull {
+				readErr = err
+				break
+			}
 		}
-		if err != nil {
+
+		if len(lineBuf) > 0 || truncated {
+			if len(lineBuf) > 0 && lineBuf[len(lineBuf)-1] == '\n' {
+				lineBuf = lineBuf[:len(lineBuf)-1]
+			}
+			if truncated {
+				_, _ = fmt.Fprintf(w, "%s[%s]%s %s ...[truncated]\n", colorCode, name, ColorReset, string(lineBuf))
+			} else {
+				_, _ = fmt.Fprintf(w, "%s[%s]%s %s\n", colorCode, name, ColorReset, string(lineBuf))
+			}
+		}
+
+		if readErr != nil {
 			break
 		}
 	}
+}
+
+// CheckHTTPHealth performs a bounded HTTP GET health probe expecting a 2xx response.
+func CheckHTTPHealth(url string, timeout time.Duration) bool {
+	if url == "" {
+		return false
+	}
+	client := http.Client{Timeout: timeout}
+	resp, err := client.Get(url)
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode >= 200 && resp.StatusCode < 300
 }
 
 // IsPortListening checks if TCP port listens
@@ -197,6 +246,82 @@ func IsPortListening(addr string, timeout time.Duration) bool {
 	return true
 }
 
+// IsServiceReady verifies service readiness via HealthURL (if set) or TCP port check.
+func IsServiceReady(svc *Service, timeout time.Duration) bool {
+	if svc == nil {
+		return false
+	}
+	if svc.HealthURL != "" {
+		if CheckHTTPHealth(svc.HealthURL, timeout) {
+			return true
+		}
+		if svc.Name == "nats-server" {
+			svc.Mu.Lock()
+			externallyAttached := svc.Running && svc.Cmd == nil
+			svc.Mu.Unlock()
+			if !externallyAttached {
+				return false
+			}
+		} else {
+			return false
+		}
+	}
+	ip, port := svc.ResolveAddr()
+	if port == "" {
+		return false
+	}
+	return IsPortListening(net.JoinHostPort(ip, port), timeout)
+}
+
+// ComputeRestartBackoff calculates capped exponential restart backoff base * 2^(crashCount-1).
+func ComputeRestartBackoff(base, maxBackoff time.Duration, crashCount int) time.Duration {
+	if base <= 0 {
+		base = 1 * time.Second
+	}
+	if maxBackoff <= 0 {
+		maxBackoff = 60 * time.Second
+	}
+	if maxBackoff < base {
+		maxBackoff = base
+	}
+	delay := base
+	for i := 1; i < crashCount; i++ {
+		if delay >= maxBackoff/2 {
+			return maxBackoff
+		}
+		delay *= 2
+	}
+	if delay > maxBackoff {
+		return maxBackoff
+	}
+	return delay
+}
+
+// ComputeHalfOpenDelay calculates capped exponential backoff for half-open circuit breaker probes.
+func ComputeHalfOpenDelay(base, maxBackoff time.Duration, halfOpenAttempts int) time.Duration {
+	if maxBackoff <= 0 {
+		maxBackoff = 60 * time.Second
+	}
+	probeBase := 15 * time.Second
+	if base > 0 && base*4 < probeBase {
+		probeBase = base * 4
+	}
+	if probeBase > maxBackoff {
+		probeBase = maxBackoff
+	}
+	delay := probeBase
+	for i := 0; i < halfOpenAttempts; i++ {
+		if delay >= maxBackoff/2 {
+			return maxBackoff
+		}
+		delay *= 2
+	}
+	if delay > maxBackoff {
+		return maxBackoff
+	}
+	return delay
+}
+
 // MonitorAndSupervise is the supervisor runner loop
 func MonitorAndSupervise(svc *Service, baseEnv []string, localIPs map[string]bool) {
 	for {
@@ -204,14 +329,35 @@ func MonitorAndSupervise(svc *Service, baseEnv []string, localIPs map[string]boo
 			return
 		}
 
-		// 0. Check if supervision is paused by operator or circuit breaker
+		// 0. Check if supervision is paused by operator or waiting on half-open recovery probe
 		svc.Mu.Lock()
 		if svc.Paused {
+			if svc.InCrashLoop && !svc.HalfOpenProbeAt.IsZero() {
+				now := time.Now()
+				if !now.Before(svc.HalfOpenProbeAt) {
+					svc.Paused = false
+					svc.HalfOpenProbeAt = time.Time{}
+					svc.Mu.Unlock()
+					LogInfo(svc.Name, "Circuit breaker half-open recovery probe triggered...")
+				} else {
+					sleepFor := time.Until(svc.HalfOpenProbeAt)
+					if sleepFor > 250*time.Millisecond {
+						sleepFor = 250 * time.Millisecond
+					} else if sleepFor < 10*time.Millisecond {
+						sleepFor = 10 * time.Millisecond
+					}
+					svc.Mu.Unlock()
+					time.Sleep(sleepFor)
+					continue
+				}
+			} else {
+				svc.Mu.Unlock()
+				time.Sleep(250 * time.Millisecond)
+				continue
+			}
+		} else {
 			svc.Mu.Unlock()
-			time.Sleep(1 * time.Second)
-			continue
 		}
-		svc.Mu.Unlock()
 
 		// 1. Wait for dependencies to be healthy
 		for _, depName := range svc.Deps {
@@ -225,6 +371,7 @@ func MonitorAndSupervise(svc *Service, baseEnv []string, localIPs map[string]boo
 			LogInfo(svc.Name, "Waiting for dependency '%s' on %s...", depName, depAddr)
 			lastLogTime := time.Now()
 			waited := false
+			backoff := 50 * time.Millisecond
 			for {
 				if shuttingDown.Load() {
 					return
@@ -236,21 +383,27 @@ func MonitorAndSupervise(svc *Service, baseEnv []string, localIPs map[string]boo
 					break
 				}
 
-				depIP, depPort = depSvc.ResolveAddr()
-				depAddr = net.JoinHostPort(depIP, depPort)
-				if IsPortListening(depAddr, 500*time.Millisecond) {
+				if IsServiceReady(depSvc, 500*time.Millisecond) {
 					if waited {
 						// Brief settling delay on initial cold boot to let runtime initialize after port opens
-						time.Sleep(200 * time.Millisecond)
+						time.Sleep(50 * time.Millisecond)
 					}
 					break
 				}
+				depIP, depPort = depSvc.ResolveAddr()
+				depAddr = net.JoinHostPort(depIP, depPort)
 				waited = true
 				if time.Since(lastLogTime) >= 10*time.Second {
 					LogInfo(svc.Name, "Still waiting for dependency '%s' on %s...", depName, depAddr)
 					lastLogTime = time.Now()
 				}
-				time.Sleep(1 * time.Second)
+				time.Sleep(backoff)
+				if backoff < 500*time.Millisecond {
+					backoff *= 2
+					if backoff > 500*time.Millisecond {
+						backoff = 500 * time.Millisecond
+					}
+				}
 			}
 			svc.Mu.Lock()
 			isPaused := svc.Paused
@@ -314,7 +467,19 @@ func MonitorAndSupervise(svc *Service, baseEnv []string, localIPs map[string]boo
 					startCmd := exec.Command(dockerPath, "start", "nats-server")
 					if err := startCmd.Run(); err != nil {
 						portMap := svc.Port + ":" + svc.Port
-						runCmd := exec.Command(dockerPath, "run", "-d", "--name", "nats-server", "-p", portMap, "-p", "8222:8222", "nats:2.12.6-alpine3.22", "-m", "8222", "-js")
+						dockerArgs := []string{"run", "-d", "--name", "nats-server", "-p", portMap}
+						httpPort := ""
+						if AppConfig != nil && AppConfig.Config != nil {
+							if capMap, ok := AppConfig.Capabilities["nats"].(map[string]interface{}); ok {
+								httpPort = mapString(capMap, "http_port")
+							}
+						}
+						if httpPort != "" {
+							dockerArgs = append(dockerArgs, "-p", httpPort+":"+httpPort, "nats:2.12.6-alpine3.22", "-m", httpPort, "-js")
+						} else {
+							dockerArgs = append(dockerArgs, "nats:2.12.6-alpine3.22", "-js")
+						}
+						runCmd := exec.Command(dockerPath, dockerArgs...)
 						_ = runCmd.Run()
 					}
 					time.Sleep(2 * time.Second)
@@ -423,6 +588,7 @@ func MonitorAndSupervise(svc *Service, baseEnv []string, localIPs map[string]boo
 			time.Sleep(5 * time.Second)
 			continue
 		}
+		launchTime := time.Now()
 
 		RegisterCmd(cmd)
 		if oldCmd := svc.ActiveCmd.Swap(cmd); oldCmd != nil && oldCmd != cmd && oldCmd.Process != nil {
@@ -482,11 +648,20 @@ func MonitorAndSupervise(svc *Service, baseEnv []string, localIPs map[string]boo
 		if restartDelay <= 0 {
 			restartDelay = 3 * time.Second
 		}
+		maxBackoff := svc.MaxBackoff
+		if maxBackoff <= 0 {
+			maxBackoff = 60 * time.Second
+		}
 
 		if wasPaused {
 			svc.Mu.Unlock()
 			LogInfo(svc.Name, "Process exited while supervision is paused. Auto-restart suspended.")
 			continue
+		}
+
+		// Sustained healthy execution resets accumulated crash-loop state
+		if time.Since(launchTime) >= crashWindow {
+			svc.ResetCrashLoopLocked()
 		}
 
 		// Evaluate crash loop circuit breaker
@@ -505,25 +680,40 @@ func MonitorAndSupervise(svc *Service, baseEnv []string, localIPs map[string]boo
 		crashCount := len(recentCrashes)
 
 		var tripped bool
-		if crashCount >= maxCrashes {
+		var firstTrip bool
+		var nextProbeDelay time.Duration
+		if svc.InCrashLoop || crashCount >= maxCrashes {
+			firstTrip = !svc.InCrashLoop
+			if firstTrip {
+				svc.HalfOpenAttempts = 0
+			} else {
+				svc.HalfOpenAttempts++
+			}
+			nextProbeDelay = ComputeHalfOpenDelay(restartDelay, maxBackoff, svc.HalfOpenAttempts)
 			svc.Paused = true
 			svc.InCrashLoop = true
+			svc.HalfOpenProbeAt = now.Add(nextProbeDelay)
 			tripped = true
 		}
+		expBackoffDelay := ComputeRestartBackoff(restartDelay, maxBackoff, crashCount)
 		svc.Mu.Unlock()
 
 		if tripped {
-			LogError(svc.Name, "🚨 CRASH LOOP DETECTED: Process exited (%v) - %d crashes in %v (threshold: %d)! Circuit breaker tripped to PAUSED (CrashLoopBackoff). Supervision suspended.", err, crashCount, crashWindow, maxCrashes)
-			if Logger != nil {
-				Logger.Critical("Supervisor: Service '%s' tripped circuit breaker (%d crashes in %v). Supervision PAUSED.", svc.Name, crashCount, crashWindow)
-			}
-			if OnCircuitBreakerTripped != nil {
-				go OnCircuitBreakerTripped(svc, crashCount, crashWindow)
+			if firstTrip {
+				LogError(svc.Name, "🚨 CRASH LOOP DETECTED: Process exited (%v) - %d crashes in %v (threshold: %d)! Circuit breaker tripped to PAUSED (half-open recovery probe in %v).", err, crashCount, crashWindow, maxCrashes, nextProbeDelay)
+				if Logger != nil {
+					Logger.Critical("Supervisor: Service '%s' tripped circuit breaker (%d crashes in %v). Half-open probe scheduled in %v.", svc.Name, crashCount, crashWindow, nextProbeDelay)
+				}
+				if OnCircuitBreakerTripped != nil {
+					go OnCircuitBreakerTripped(svc, crashCount, crashWindow)
+				}
+			} else {
+				LogError(svc.Name, "Half-open recovery probe failed (%v). Scheduling next probe in %v.", err, nextProbeDelay)
 			}
 			continue
 		}
 
-		LogError(svc.Name, "Process exited: %v (crash %d/%d in %v). Restarting in %v...", err, crashCount, maxCrashes, crashWindow, restartDelay)
-		time.Sleep(restartDelay)
+		LogError(svc.Name, "Process exited: %v (crash %d/%d in %v). Restarting in %v...", err, crashCount, maxCrashes, crashWindow, expBackoffDelay)
+		time.Sleep(expBackoffDelay)
 	}
 }
