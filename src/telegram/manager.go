@@ -24,7 +24,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Bastien-Antigravity/watchdog-agent/src/core"
+	"github.com/Bastien-Antigravity/watchdog-agent/src/interfaces"
 	"github.com/Bastien-Antigravity/watchdog-agent/src/supervisor"
 
 	toolbox_config "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/config"
@@ -38,12 +38,12 @@ import (
 // MenuManager orchestrates the rebuild operations of the Telegram interactive menus.
 type MenuManager struct {
 	tc         *toolbox_teleclient.TeleClient
-	controller core.WatchdogController
+	controller interfaces.WatchdogController
 	logger     unilog_ifaces.Logger
 }
 
 // NewMenuManager creates a new MenuManager.
-func NewMenuManager(tc *toolbox_teleclient.TeleClient, controller core.WatchdogController, logger unilog_ifaces.Logger) *MenuManager {
+func NewMenuManager(tc *toolbox_teleclient.TeleClient, controller interfaces.WatchdogController, logger unilog_ifaces.Logger) *MenuManager {
 	return &MenuManager{
 		tc:         tc,
 		controller: controller,
@@ -172,7 +172,7 @@ func (m *MenuManager) RebuildMenu() {
 }
 
 // SetupTelegram initializes the Tele-Remote client, binds dynamic updates, and registers with Lifecycle Manager.
-func SetupTelegram(appConfig *toolbox_config.AppConfig, controller core.WatchdogController, logger unilog_ifaces.Logger, lm *toolbox_lifecycle.Manager) {
+func SetupTelegram(appConfig *toolbox_config.AppConfig, controller interfaces.WatchdogController, logger unilog_ifaces.Logger, lm *toolbox_lifecycle.Manager) {
 	teleAddr, err := appConfig.GetListenAddr("tele_remote")
 	if err != nil || teleAddr == "" {
 		logger.Warning("Tele-Remote capability not found or configured: %v", err)

@@ -27,26 +27,26 @@ The `watchdog-agent` embeds an autonomous error log shipping and incident notifi
 
 ### 🛡️ Deepening Roadmap: Hardening, Behavior, Architecture & Testing
 
-- [ ] **1. Hardening & Fault Resilience**:
+- [x] **1. Hardening & Fault Resilience**:
   - [x] **State Pruning & Compaction**: Implemented `CheckpointManager.PruneMissingFiles` to purge deleted/rotated log file keys from `.shipper_offsets.json`.
   - [x] **Poison-Pill & Non-UTF8 Sanitization**: Implemented `sanitizeLogText` (`strings.ToValidUTF8` + NUL byte removal) before database batch insertion.
   - [x] **Database Connection Pool & Backoff Hardening**: Implemented `conn_manager.NewCriticalStrategy` exponential backoff in `ensureConnected()` and strict AppConfig fail-fast resolution (`ResolveDBConfigWithAppConfig`).
-  - [ ] **Database Statement Timeout & Filesystem Edge Cases**: Add PostgreSQL `statement_timeout` configuration, read-only/permission-denied handling polish, and mid-read rotation race stress tests.
+  - [x] **Database Statement Timeout & Filesystem Edge Cases**: Added PostgreSQL `statement_timeout` configuration (`15000ms` default, configurable via `statement_timeout_ms`), `f.Stat()` TOCTOU-free inode rotation handling, permission-denied `WARNING` diagnostics, and mid-read rotation race stress tests (`TestShipper_MidStreamRotationInodeSwapAndPermissionDenied`).
 
 - [ ] **2. Behavior & Functionality Definition**:
   - [x] **Canonical Severity & Cloud JSON Support**: Aligned Go (`parser.go`), Python (`unilog`), Rust, C++, and VBA on `flexible-logger`'s 12 canonical levels (`ERROR=10`, `CRITICAL=11`) and added `parseJSONLogLine` for `NewCloudLogger`.
   - [ ] **Incident Burst & Anomaly Metrics**: Track and compute moving-average error frequency per service, tagging incidents as `BURST` when error frequency exceeds defined thresholds (e.g. >10 errors/minute).
-  - [x] **TimescaleDB Data Retention Policy**: Add configurable automated chunk drops (e.g. `add_retention_policy('watchdog_agent.fleet_error_logs', INTERVAL '30 days')`) to prevent unbounded disk growth.
+  - [x] **TimescaleDB Data Retention & Compression Policy**: Added automated chunk compression (`add_compression_policy(..., INTERVAL '7 days')`) and retention drops (`add_retention_policy('watchdog_agent.fleet_error_logs', INTERVAL '30 days')`) to prevent unbounded disk growth.
   - [x] **Incident Acknowledgment & State Sync**: Implemented `08-Squad-Agent` `AutoRepairCoordinator` (`watchdog_agent.fleet_incidents`, signature coalescing, on-the-fly pause/enable toggle, REST & Telegram approval/reject/resolve).
 
 - [ ] **3. Architecture & Multi-Node Topology**:
-  - [ ] **Distributed Multi-Node TLS Security**: Define and document mutual TLS (mTLS) configuration for `log-shipper` containers on remote machines communicating with centralized TimescaleDB and NATS clusters.
+  - [x] **Distributed Multi-Node TLS Security**: Added mutual TLS (mTLS) URI support (`ssl_mode: verify-full`, `sslrootcert`, `sslcert`, `sslkey` resolved from `timescale_db` / `watchdog_agent.tls`) for `log-shipper` instances communicating with centralized TimescaleDB clusters (`TestDBConfig_DSN_StatementTimeoutAndMTLS`).
   - [ ] **Formal BDD Specification**: Author `FEAT-010-Autonomous-Error-Log-Shipping.md` in `obsidian-brain/02-Business-BDD/02-Behavior-Specs/watchdog-agent/` defining Gherkin scenarios for tailing, checkpointing, rotation, and throttled incident dispatch.
   - [ ] **Dashboard Integration in OpenMFE**: Add an "Error Logs & Auto-Repair" tab to the embedded OpenMFE dashboard (`mfe.js`) displaying recent hypertable rows and real-time SRE agent remediation events.
 
 - [ ] **4. Testing & Verification Matrix**:
   - [x] **High-Throughput Micro-Benchmarks**: Add Go benchmark suite (`BenchmarkParseLogLine_InfoFastReject`, `BenchmarkParseLogLine_ErrorFixedFormat`, `BenchmarkIncidentThrottler_ShouldDispatch`) measuring fast non-error rejection and hot-path allocations.
-  - [ ] **Chaos & Network Partition Integration Test**: Implement automated chaos test injecting database connection drops mid-batch alongside live TimescaleDB (`offline DB` cursor freeze covered by `TestShipper_OfflineDB_OffsetsFreeze`).
+  - [x] **Chaos & Network Partition Integration Test**: Implemented automated chaos test injecting database connection drops mid-batch and verifying offset freeze + idempotent recovery (`TestShipper_DBConnectionDropMidBatch_FreezesOffsetsAndRecovers`, `TestPhase4Hardening`).
   - [ ] **End-to-End Container Test**: Add an end-to-end integration test spinning up `timescale-db`, generating multi-service log files, and asserting correct row insertion into `watchdog_agent.fleet_error_logs`.
   - [x] **Auto-Repair Unit & Worktree Drill**: Implemented comprehensive `watchdog-agent` shipper/incident/config unit suite (`go test ./...`) and `08-Squad-Agent/tests/test_autorepair.py` (NATS publish/subscribe, signature coalescing, on-the-fly toggle, isolated `/tmp` worktree verification, 3-strike circuit breaker, and REST routes).
 
@@ -56,4 +56,4 @@ The `watchdog-agent` embeds an autonomous error log shipping and incident notifi
 - [x] Process supervision and health checking
 - [x] Configuration symlink auto-healing engine (`heal.go`)
 - [x] Operational mode flags (`--mode`, `--supervise`, `--shipper`, `--rest`)
-- [ ] Continuous compliance and port invariant verification
+- [x] Continuous compliance and port invariant verification

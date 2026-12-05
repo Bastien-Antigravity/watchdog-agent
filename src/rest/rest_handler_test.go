@@ -9,8 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Bastien-Antigravity/watchdog-agent/src/models"
+
 	unilog_interfaces "github.com/Bastien-Antigravity/universal-logger/src/interfaces"
-	"github.com/Bastien-Antigravity/watchdog-agent/src/core"
 )
 
 type mockWatchdogLogger struct{}
@@ -41,12 +42,12 @@ func (m *mockWatchdogLogger) Close()                                 {}
 
 type mockWatchdogControl struct{}
 
-func (m *mockWatchdogControl) GetStatus(ctx context.Context) (core.WatchdogStatusInfo, error) {
-	return core.WatchdogStatusInfo{
+func (m *mockWatchdogControl) GetStatus(ctx context.Context) (models.WatchdogStatusInfo, error) {
+	return models.WatchdogStatusInfo{
 		Healthy: true,
 		Status:  "Running",
 		Version: "1.0.0",
-		Services: []core.ServiceStatus{
+		Services: []models.ServiceStatus{
 			{Name: "config-server", Running: true, PID: 1001},
 		},
 	}, nil

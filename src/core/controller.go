@@ -2,54 +2,228 @@ package core
 
 // =============================================================================
 // ESSENTIAL PROCESS:
-// Core interface and telemetry data contract definitions for watchdog-agent.
-// Defines service statuses, overall node health metrics, and control signatures.
+// Concrete implementation of interfaces.WatchdogController. Aggregates live
+// process tree statuses, evaluates database/RAG connection liveness concurrently,
+// and triggers graceful or forced child process group restarts.
 //
 // DATA FLOW:
-// 1. Gathers process states from the supervisor subsystem.
-// 2. Serializes telemetry snapshots for HTTP REST, OpenMFE, and Telegram clients.
-// 3. Receives remote lifecycle management requests (restart single, restart all).
+// 1. Queries supervisor.Services and probes downstream database/RAG ports in parallel.
+// 2. Returns unified models.WatchdogStatusInfo telemetry struct.
+// 3. Receives service restart/pause/resume commands and updates supervisor state.
 //
 // KEY PARAMETERS:
-// - WatchdogStatusInfo: Comprehensive snapshot of ecosystem node health and telemetry.
-// - WatchdogController: Contract for supervisor queries and process restarts.
+// - postgresAddr: Target address used to verify PostgreSQL connectivity.
+// - ragMcpAddr: Target address used to verify RAG Engine MCP connectivity.
+// - version: Canonical service version passed from AppConfig.GetVersion().
 // =============================================================================
 
-import "context"
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/Bastien-Antigravity/watchdog-agent/src/interfaces"
+	"github.com/Bastien-Antigravity/watchdog-agent/src/models"
+	"github.com/Bastien-Antigravity/watchdog-agent/src/supervisor"
+	"github.com/Bastien-Antigravity/watchdog-agent/src/utils"
+)
 
 // -----------------------------------------------------------------------------
 
-// ServiceStatus represents the current status of a managed process
-type ServiceStatus struct {
-	Name        string   `json:"name"`
-	Running     bool     `json:"running"`
-	Paused      bool     `json:"paused"`
-	InCrashLoop bool     `json:"in_crash_loop,omitempty"`
-	CrashCount  int      `json:"crash_count,omitempty"`
-	PID         int      `json:"pid,omitempty"`
-	Deps        []string `json:"deps"`
+// Re-export core contracts and models for convenience of external callers.
+type WatchdogController = interfaces.WatchdogController
+type WatchdogStatusInfo = models.WatchdogStatusInfo
+type ServiceStatus = models.ServiceStatus
+
+// Ensure Controller implements interfaces.WatchdogController.
+var _ interfaces.WatchdogController = (*Controller)(nil)
+
+// -----------------------------------------------------------------------------
+
+// Controller implements interfaces.WatchdogController.
+type Controller struct {
+	startTime    time.Time
+	postgresAddr string
+	ragMcpAddr   string
+	version      string
 }
 
-// WatchdogStatusInfo represents the overall watchdog telemetry
-type WatchdogStatusInfo struct {
-	Healthy           bool            `json:"healthy"`
-	Status            string          `json:"status"`
-	Version           string          `json:"version"`
-	Timestamp         int64           `json:"timestamp"`
-	TimestampUTC      string          `json:"timestamp_utc"`
-	UptimeSeconds     int64           `json:"uptime_seconds"`
-	Services          []ServiceStatus `json:"services"`
-	PostgresConnected bool            `json:"postgres_connected"`
-	PostgresAddr      string          `json:"postgres_addr"`
-	RAGMCPConnected   bool            `json:"rag_mcp_connected"`
-	RAGMCPAddr        string          `json:"rag_mcp_addr"`
+// -----------------------------------------------------------------------------
+
+// NewController creates a new Controller instance.
+func NewController(postgresAddr, ragMcpAddr string, version ...string) *Controller {
+	ver := ""
+	if len(version) > 0 {
+		ver = version[0]
+	}
+	return &Controller{
+		startTime:    time.Now(),
+		postgresAddr: postgresAddr,
+		ragMcpAddr:   ragMcpAddr,
+		version:      ver,
+	}
 }
 
-// WatchdogController defines status and control interfaces for watchdog-agent
-type WatchdogController interface {
-	GetStatus(ctx context.Context) (WatchdogStatusInfo, error)
-	RestartService(ctx context.Context, name string) error
-	RestartAll(ctx context.Context) error
-	PauseService(ctx context.Context, name string) error
-	ResumeService(ctx context.Context, name string) error
+// -----------------------------------------------------------------------------
+
+// GetStatus retrieves the status metadata of all supervised services.
+func (c *Controller) GetStatus(ctx context.Context) (models.WatchdogStatusInfo, error) {
+	statuses := make([]models.ServiceStatus, 0, len(supervisor.Services)+1)
+	for _, svc := range supervisor.Services {
+		svc.Mu.Lock()
+		pid := 0
+		if svc.Running && svc.Cmd != nil && svc.Cmd.Process != nil {
+			pid = svc.Cmd.Process.Pid
+		}
+		statuses = append(statuses, models.ServiceStatus{
+			Name:        svc.Name,
+			Running:     svc.Running,
+			Paused:      svc.Paused,
+			InCrashLoop: svc.InCrashLoop,
+			CrashCount:  len(svc.CrashTimes),
+			PID:         pid,
+			Deps:        svc.Deps,
+		})
+		svc.Mu.Unlock()
+	}
+
+	var pgConnected, mcpConnected bool
+	var probeWg sync.WaitGroup
+	probeWg.Add(2)
+	go func() {
+		defer probeWg.Done()
+		if c.postgresAddr != "" {
+			pgConnected = supervisor.IsPortListening(c.postgresAddr, 500*time.Millisecond)
+		}
+	}()
+	go func() {
+		defer probeWg.Done()
+		if c.ragMcpAddr != "" {
+			mcpConnected = supervisor.IsPortListening(c.ragMcpAddr, 500*time.Millisecond)
+		}
+	}()
+	probeWg.Wait()
+
+	statuses = append(statuses, models.ServiceStatus{
+		Name:        "rag-mcp",
+		Running:     mcpConnected,
+		Paused:      false,
+		InCrashLoop: false,
+		PID:         0,
+		Deps:        []string{},
+	})
+
+	now := time.Now().UTC()
+	return models.WatchdogStatusInfo{
+		Healthy:           true,
+		Status:            "Running",
+		Version:           c.version,
+		Timestamp:         now.Unix(),
+		TimestampUTC:      now.Format(time.RFC3339),
+		UptimeSeconds:     int64(time.Since(c.startTime).Seconds()),
+		Services:          statuses,
+		PostgresConnected: pgConnected,
+		PostgresAddr:      c.postgresAddr,
+		RAGMCPConnected:   mcpConnected,
+		RAGMCPAddr:        c.ragMcpAddr,
+	}, nil
+}
+
+// -----------------------------------------------------------------------------
+
+// RestartService clears pause/crash-loop flags and terminates any active process group so it restarts cleanly.
+func (c *Controller) RestartService(ctx context.Context, name string) error {
+	targetName := name
+	if name == "rag-mcp" {
+		targetName = "rag-engine"
+	}
+
+	svc := supervisor.FindServiceByName(targetName)
+	if svc == nil {
+		return fmt.Errorf("service not found: %s", name)
+	}
+
+	svc.Mu.Lock()
+	svc.Paused = false
+	svc.ResetCrashLoopLocked()
+	activeCmd := svc.ActiveCmd.Swap(nil)
+	if activeCmd == nil && svc.Running && svc.Cmd != nil {
+		activeCmd = svc.Cmd
+	}
+	svc.Mu.Unlock()
+
+	if activeCmd != nil && activeCmd.Process != nil {
+		supervisor.LogInfo("watchdog", "Request to restart service '%s' (terminating process group PID %d)...", svc.Name, activeCmd.Process.Pid)
+		utils.KillProcessGroup(activeCmd)
+	} else {
+		supervisor.LogInfo("watchdog", "Request to restart service '%s' (cleared pause/crash-loop state; supervisor will relaunch).", svc.Name)
+	}
+
+	return nil
+}
+
+// -----------------------------------------------------------------------------
+
+// RestartAll unpauses and restarts all managed services in parallel.
+func (c *Controller) RestartAll(ctx context.Context) error {
+	supervisor.LogInfo("watchdog", "Request to restart all managed services...")
+	supervisor.RestartAllServices()
+	return nil
+}
+
+// -----------------------------------------------------------------------------
+
+// PauseService suspends auto-restart supervision for a service and terminates any running process.
+func (c *Controller) PauseService(ctx context.Context, name string) error {
+	targetName := name
+	if name == "rag-mcp" {
+		targetName = "rag-engine"
+	}
+
+	svc := supervisor.FindServiceByName(targetName)
+	if svc == nil {
+		return fmt.Errorf("service not found: %s", name)
+	}
+
+	svc.Mu.Lock()
+	svc.Paused = true
+	svc.ResetCrashLoopLocked()
+	supervisor.LogInfo("watchdog", "Supervision for service '%s' paused by operator.", svc.Name)
+	activeCmd := svc.ActiveCmd.Swap(nil)
+	if activeCmd == nil && svc.Running && svc.Cmd != nil {
+		activeCmd = svc.Cmd
+	}
+	svc.Mu.Unlock()
+
+	if activeCmd != nil && activeCmd.Process != nil {
+		supervisor.LogInfo("watchdog", "Terminating active process group for paused service '%s' (PID %d)...", svc.Name, activeCmd.Process.Pid)
+		utils.KillProcessGroup(activeCmd)
+	}
+
+	return nil
+}
+
+// -----------------------------------------------------------------------------
+
+// ResumeService re-enables supervision for a service, clears crash history, and allows supervisor to relaunch.
+func (c *Controller) ResumeService(ctx context.Context, name string) error {
+	targetName := name
+	if name == "rag-mcp" {
+		targetName = "rag-engine"
+	}
+
+	svc := supervisor.FindServiceByName(targetName)
+	if svc == nil {
+		return fmt.Errorf("service not found: %s", name)
+	}
+
+	svc.Mu.Lock()
+	defer svc.Mu.Unlock()
+
+	svc.Paused = false
+	svc.ResetCrashLoopLocked()
+	supervisor.LogInfo("watchdog", "Supervision for service '%s' resumed by operator.", svc.Name)
+
+	return nil
 }

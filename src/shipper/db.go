@@ -38,30 +38,51 @@ type DBClient struct {
 	db *sql.DB
 }
 
+const defaultStatementTimeoutMs = 15000
+
 // DBConfig encapsulates validated PostgreSQL connection parameters.
 type DBConfig struct {
-	Host     string
-	Port     int
-	User     string
-	Password string
-	DBName   string
-	SSLMode  string
+	Host               string
+	Port               int
+	User               string
+	Password           string
+	DBName             string
+	SSLMode            string
+	SSLRootCert        string
+	SSLCertFile        string
+	SSLKeyFile         string
+	StatementTimeoutMs int
 }
 
 // TimescaleDBCap mirrors the validated capabilities.timescale_db YAML structure.
 type TimescaleDBCap struct {
-	IP       string      `json:"ip"`
-	Port     string      `json:"port"`
-	User     string      `json:"user"`
-	Password string      `json:"password"`
-	DBName   string      `json:"db_name"`
-	SSLCert  interface{} `json:"ssl_cert"`
+	IP                 string      `json:"ip"`
+	Port               string      `json:"port"`
+	User               string      `json:"user"`
+	Password           string      `json:"password"`
+	DBName             string      `json:"db_name"`
+	SSLCert            interface{} `json:"ssl_cert"`
+	SSLMode            string      `json:"ssl_mode"`
+	SSLRootCert        string      `json:"ssl_root_cert"`
+	SSLCertFile        string      `json:"ssl_cert_file"`
+	SSLKeyFile         string      `json:"ssl_key_file"`
+	StatementTimeoutMs int         `json:"statement_timeout_ms"`
+}
+
+// WatchdogTLSConfig captures optional mTLS certificate paths under watchdog_agent.tls.
+type WatchdogTLSConfig struct {
+	CAFile   string `json:"ca_file"`
+	CertFile string `json:"cert_file"`
+	KeyFile  string `json:"key_file"`
 }
 
 // WatchdogErrorDBCap captures optional watchdog_agent error log settings in AppConfig.
 type WatchdogErrorDBCap struct {
-	DBName  string `json:"db_name"`
-	BrainID string `json:"brain_id"`
+	DBName             string            `json:"db_name"`
+	BrainID            string            `json:"brain_id"`
+	SSLMode            string            `json:"ssl_mode"`
+	StatementTimeoutMs int               `json:"statement_timeout_ms"`
+	TLS                WatchdogTLSConfig `json:"tls"`
 }
 
 // -----------------------------------------------------------------------------
@@ -104,9 +125,41 @@ func ResolveDBConfigWithAppConfig(appConfig *toolbox_config.AppConfig) (DBConfig
 		return DBConfig{}, fmt.Errorf("failed to decrypt timescale_db password: %w", err)
 	}
 
+	var wdCap WatchdogErrorDBCap
+	_ = appConfig.GetCapability("watchdog_agent", &wdCap)
+
 	sslMode := "disable"
 	if tsCap.SSLCert == true || tsCap.SSLCert == "true" {
 		sslMode = "require"
+	}
+	if tsCap.SSLMode != "" {
+		sslMode = tsCap.SSLMode
+	}
+	if wdCap.SSLMode != "" {
+		sslMode = wdCap.SSLMode
+	}
+
+	sslRootCert := tsCap.SSLRootCert
+	sslCertFile := tsCap.SSLCertFile
+	sslKeyFile := tsCap.SSLKeyFile
+	if sslMode != "disable" {
+		if sslRootCert == "" && wdCap.TLS.CAFile != "" {
+			sslRootCert = wdCap.TLS.CAFile
+		}
+		if sslCertFile == "" && wdCap.TLS.CertFile != "" {
+			sslCertFile = wdCap.TLS.CertFile
+		}
+		if sslKeyFile == "" && wdCap.TLS.KeyFile != "" {
+			sslKeyFile = wdCap.TLS.KeyFile
+		}
+	}
+
+	stmtTimeoutMs := defaultStatementTimeoutMs
+	if tsCap.StatementTimeoutMs > 0 {
+		stmtTimeoutMs = tsCap.StatementTimeoutMs
+	}
+	if wdCap.StatementTimeoutMs > 0 {
+		stmtTimeoutMs = wdCap.StatementTimeoutMs
 	}
 
 	dbName, err := resolveErrorDBName(appConfig)
@@ -115,12 +168,16 @@ func ResolveDBConfigWithAppConfig(appConfig *toolbox_config.AppConfig) (DBConfig
 	}
 
 	return DBConfig{
-		Host:     tsCap.IP,
-		Port:     port,
-		User:     tsCap.User,
-		Password: password,
-		DBName:   dbName,
-		SSLMode:  sslMode,
+		Host:               tsCap.IP,
+		Port:               port,
+		User:               tsCap.User,
+		Password:           password,
+		DBName:             dbName,
+		SSLMode:            sslMode,
+		SSLRootCert:        sslRootCert,
+		SSLCertFile:        sslCertFile,
+		SSLKeyFile:         sslKeyFile,
+		StatementTimeoutMs: stmtTimeoutMs,
 	}, nil
 }
 
@@ -140,7 +197,7 @@ func resolveErrorDBName(appConfig *toolbox_config.AppConfig) (string, error) {
 
 // -----------------------------------------------------------------------------
 
-// DSN returns the formatted PostgreSQL connection URI.
+// DSN returns the formatted PostgreSQL connection URI with connect_timeout, statement_timeout, and optional mTLS parameters.
 func (c DBConfig) DSN() string {
 	u := &url.URL{
 		Scheme: "postgres",
@@ -148,9 +205,29 @@ func (c DBConfig) DSN() string {
 		Host:   fmt.Sprintf("%s:%d", c.Host, c.Port),
 		Path:   "/" + c.DBName,
 	}
+	sslMode := c.SSLMode
+	if sslMode == "" {
+		sslMode = "disable"
+	}
+	stmtTimeout := c.StatementTimeoutMs
+	if stmtTimeout <= 0 {
+		stmtTimeout = defaultStatementTimeoutMs
+	}
 	q := u.Query()
-	q.Set("sslmode", c.SSLMode)
+	q.Set("sslmode", sslMode)
 	q.Set("connect_timeout", "5")
+	q.Set("options", fmt.Sprintf("-c statement_timeout=%d", stmtTimeout))
+	if sslMode != "disable" {
+		if c.SSLRootCert != "" {
+			q.Set("sslrootcert", c.SSLRootCert)
+		}
+		if c.SSLCertFile != "" {
+			q.Set("sslcert", c.SSLCertFile)
+		}
+		if c.SSLKeyFile != "" {
+			q.Set("sslkey", c.SSLKeyFile)
+		}
+	}
 	u.RawQuery = q.Encode()
 	return u.String()
 }
@@ -211,6 +288,16 @@ CREATE TABLE IF NOT EXISTS watchdog_agent.fleet_error_logs (
 DO $$ BEGIN
 	IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb') THEN
 		PERFORM create_hypertable('watchdog_agent.fleet_error_logs', 'timestamp', chunk_time_interval => INTERVAL '1 day', if_not_exists => TRUE);
+		BEGIN
+			ALTER TABLE watchdog_agent.fleet_error_logs SET (
+				timescaledb.compress,
+				timescaledb.compress_segmentby = 'brain_id, service_name',
+				timescaledb.compress_orderby = 'timestamp DESC, event_hash'
+			);
+			PERFORM add_compression_policy('watchdog_agent.fleet_error_logs', INTERVAL '7 days', if_not_exists => TRUE);
+		EXCEPTION WHEN OTHERS THEN
+			NULL;
+		END;
 		PERFORM add_retention_policy('watchdog_agent.fleet_error_logs', INTERVAL '30 days', if_not_exists => TRUE);
 	END IF;
 	IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'db_browser_reader') THEN

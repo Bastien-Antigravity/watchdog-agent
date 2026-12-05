@@ -1,4 +1,4 @@
-package control
+package messaging
 
 // =============================================================================
 // ESSENTIAL PROCESS:
@@ -29,7 +29,7 @@ import (
 	toolbox_config "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/config"
 	toolbox_conn "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/conn_manager"
 	toolbox_logger "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/logger"
-	"github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/messaging"
+	toolbox_messaging "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/messaging"
 	toolbox_utils "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/utils"
 
 	"github.com/nats-io/nats.go"
@@ -39,7 +39,7 @@ import (
 
 // BusClient manages the shared NATS connection for heartbeats and fleet incidents.
 type BusClient struct {
-	natsCfg       messaging.NatsConfig
+	natsCfg       toolbox_messaging.NatsConfig
 	subjectPrefix string
 	hostname      string
 	logger        toolbox_logger.Logger
@@ -53,7 +53,7 @@ type BusClient struct {
 
 // NewBusClient resolves NATS configuration from validated AppConfig on cold startup.
 func NewBusClient(cfg *toolbox_config.AppConfig, l toolbox_logger.Logger) (*BusClient, error) {
-	var natsCfg messaging.NatsConfig
+	var natsCfg toolbox_messaging.NatsConfig
 	if err := cfg.GetCapability("nats", &natsCfg); err != nil {
 		return nil, fmt.Errorf("failed to resolve nats capability: %w", err)
 	}
@@ -77,10 +77,14 @@ func NewBusClient(cfg *toolbox_config.AppConfig, l toolbox_logger.Logger) (*BusC
 	}, nil
 }
 
+// -----------------------------------------------------------------------------
+
 // SubjectPrefix returns the resolved NATS subject prefix.
 func (b *BusClient) SubjectPrefix() string {
 	return b.subjectPrefix
 }
+
+// -----------------------------------------------------------------------------
 
 // Publish sends a payload over NATS using the lock-free active connection pointer.
 func (b *BusClient) Publish(subject string, data []byte) error {
@@ -90,6 +94,8 @@ func (b *BusClient) Publish(subject string, data []byte) error {
 	}
 	return nc.Publish(subject, data)
 }
+
+// -----------------------------------------------------------------------------
 
 // Start connects to NATS asynchronously with conn_manager backoff and optionally
 // publishes periodic node heartbeats until ctx is canceled.
@@ -103,57 +109,63 @@ func (b *BusClient) Start(ctx context.Context, publishHeartbeats bool) {
 	defer cancel()
 
 	reconnStrategy := toolbox_conn.NewCriticalStrategy(b.logger)
-
-	var nc *nats.Conn
-	for attempt := 0; ; attempt++ {
-		if runCtx.Err() != nil {
-			return
-		}
-		conn, err := messaging.Connect(&b.natsCfg, b.logger)
-		if err == nil {
-			nc = conn
-			break
-		}
-		delay := reconnStrategy.GetNextDelay(attempt)
-		supervisor.LogError("watchdog", "Failed to connect to NATS control plane (%v); retrying in %v...", err, delay)
-		select {
-		case <-runCtx.Done():
-			return
-		case <-time.After(delay):
-		}
-	}
-
-	b.conn.Store(nc)
-	supervisor.LogInfo("watchdog", "Successfully connected NATS Control Plane (prefix: %s)", b.subjectPrefix)
-	defer func() {
-		b.conn.Store(nil)
-		nc.Close()
-	}()
-
-	if !publishHeartbeats {
-		<-runCtx.Done()
-		return
-	}
-
 	statusSubject := fmt.Sprintf("%s.watchdog.node.%s.status", b.subjectPrefix, b.hostname)
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
 
 	for {
-		select {
-		case <-runCtx.Done():
-			return
-		case <-ticker.C:
-			if nc.Status() != nats.CONNECTED {
-				continue
+		var nc *nats.Conn
+		for attempt := 0; ; attempt++ {
+			if runCtx.Err() != nil {
+				return
 			}
-			payload := collectServicesStatus(b.hostname)
-			if err := nc.Publish(statusSubject, payload); err != nil {
-				supervisor.LogError("watchdog", "Failed to publish heartbeat status: %v", err)
+			conn, err := toolbox_messaging.Connect(&b.natsCfg, b.logger)
+			if err == nil {
+				nc = conn
+				break
+			}
+			delay := reconnStrategy.GetNextDelay(attempt)
+			supervisor.LogError("watchdog", "Failed to connect to NATS control plane (%v); retrying in %v...", err, delay)
+			select {
+			case <-runCtx.Done():
+				return
+			case <-time.After(delay):
 			}
 		}
+
+		b.conn.Store(nc)
+		supervisor.LogInfo("watchdog", "Successfully connected NATS Control Plane (prefix: %s)", b.subjectPrefix)
+
+		ticker := time.NewTicker(5 * time.Second)
+		reenterConnect := false
+		for !reenterConnect {
+			select {
+			case <-runCtx.Done():
+				ticker.Stop()
+				b.conn.Store(nil)
+				nc.Close()
+				return
+			case <-ticker.C:
+				status := nc.Status()
+				if status == nats.CLOSED {
+					supervisor.LogError("watchdog", "NATS Control Plane connection closed; re-entering broker connect loop...")
+					reenterConnect = true
+					break
+				}
+				if !publishHeartbeats || status != nats.CONNECTED {
+					continue
+				}
+				payload := collectServicesStatus(b.hostname)
+				if err := nc.Publish(statusSubject, payload); err != nil {
+					supervisor.LogError("watchdog", "Failed to publish heartbeat status: %v", err)
+				}
+			}
+		}
+		ticker.Stop()
+		b.conn.Store(nil)
+		nc.Close()
 	}
 }
+
+// -----------------------------------------------------------------------------
 
 // Stop cancels the NATS control plane loop and waits for connection teardown to finish.
 func (b *BusClient) Stop() error {

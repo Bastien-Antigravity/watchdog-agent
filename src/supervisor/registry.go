@@ -166,7 +166,7 @@ func RegisterServices(rootDir, defaultHost string, cfg *toolbox_config.AppConfig
 			BuildCmd: "",
 			RunCmd:   utils.FindPythonCmd(filepath.Join(rootDir, "obsidian-brain", "08-Squad-Agent")),
 			RunArgs:  []string{"main.py", "squad-agent"},
-			Deps:     []string{"log-server", "config-server", "nats-server"},
+			Deps:     []string{"log-server", "config-server", "nats-server", "timescale-db"},
 			LogColor: ColorSquadAgent,
 		},
 	}
@@ -341,6 +341,13 @@ func RegisterServices(rootDir, defaultHost string, cfg *toolbox_config.AppConfig
 		}
 		if svc.Name == "config-server" {
 			if capMap, ok := cfg.Capabilities["config_server"].(map[string]interface{}); ok {
+				if restPort := mapString(capMap, "rest_port"); restPort != "" {
+					svc.HealthURL = fmt.Sprintf("http://%s/api/v1/status", net.JoinHostPort(svc.IP, restPort))
+				}
+			}
+		}
+		if svc.Name == "notif-server" {
+			if capMap, ok := cfg.Capabilities["notif_server"].(map[string]interface{}); ok {
 				if restPort := mapString(capMap, "rest_port"); restPort != "" {
 					svc.HealthURL = fmt.Sprintf("http://%s/api/v1/status", net.JoinHostPort(svc.IP, restPort))
 				}

@@ -26,26 +26,14 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/Bastien-Antigravity/watchdog-agent/src/models"
 )
 
 // -----------------------------------------------------------------------------
 
-// ParsedErrorLog represents a structured error event ready for TimescaleDB storage.
-type ParsedErrorLog struct {
-	Timestamp    time.Time `json:"timestamp"`
-	BrainID      string    `json:"brain_id"`
-	Hostname     string    `json:"hostname"`
-	ServiceName  string    `json:"service_name"`
-	LoggerName   string    `json:"logger_name"`
-	Level        int       `json:"level"`     // 10 = ERROR, 11 = CRITICAL
-	LevelStr     string    `json:"level_str"` // "ERROR", "CRITICAL"
-	Filename     string    `json:"filename"`
-	FunctionName string    `json:"function_name"`
-	LineNumber   string    `json:"line_number"`
-	Message      string    `json:"message"`
-	StackTrace   string    `json:"stack_trace,omitempty"`
-	EventHash    string    `json:"event_hash"`
-}
+// ParsedErrorLog aliases models.ParsedErrorLog for shipper package callers.
+type ParsedErrorLog = models.ParsedErrorLog
 
 var fallbackLogRegex = regexp.MustCompile(`^(\S+)\s+(\S+)\s+(\S+)\s+(ERROR|CRITICAL)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.*)$`)
 

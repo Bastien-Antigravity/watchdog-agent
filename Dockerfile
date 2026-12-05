@@ -23,7 +23,7 @@ RUN cd /workspace && \
     go work init ./watchdog-agent ./microservice-toolbox ./distributed-config ./safe-socket ./universal-logger ./flexible-logger && \
     cd /workspace/watchdog-agent && \
     VERSION=$(cat VERSION.txt) && \
-    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w -X 'github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/version.BuildVersion=${VERSION}'" -o /watchdog-agent-bin ./main.go
+    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w -X 'github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/version.BuildVersion=${VERSION}'" -o /watchdog-agent-bin ./cmd/watchdog-agent
 
 # === RUNTIME STAGE ===
 FROM alpine:3.20

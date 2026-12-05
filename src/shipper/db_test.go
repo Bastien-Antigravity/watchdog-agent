@@ -183,4 +183,55 @@ func TestDBConfig_DSN(t *testing.T) {
 	if !strings.Contains(dsn, "connect_timeout=5") {
 		t.Errorf("expected DSN to contain connect_timeout=5, got %s", dsn)
 	}
+	if !strings.Contains(dsn, "statement_timeout") || !strings.Contains(dsn, "15000") {
+		t.Errorf("expected DSN to enforce default 15000ms statement_timeout, got %s", dsn)
+	}
+}
+
+func TestDBConfig_DSN_StatementTimeoutAndMTLS(t *testing.T) {
+	cfg := makeTestAppConfig(map[string]interface{}{
+		"timescale_db": map[string]interface{}{
+			"ip":                   "10.10.0.15",
+			"port":                 "5432",
+			"user":                 "shipper_mtls",
+			"password":             "pw",
+			"db_name":              "maindb",
+			"ssl_mode":             "verify-full",
+			"statement_timeout_ms": 8000,
+		},
+		"watchdog_agent": map[string]interface{}{
+			"db_name": "obsidiandb",
+			"tls": map[string]interface{}{
+				"ca_file":   "/etc/bastien/tls/ca.crt",
+				"cert_file": "/etc/bastien/tls/watchdog-agent.crt",
+				"key_file":  "/etc/bastien/tls/watchdog-agent.key",
+			},
+		},
+	})
+
+	dbCfg, err := ResolveDBConfigWithAppConfig(cfg)
+	if err != nil {
+		t.Fatalf("ResolveDBConfigWithAppConfig failed: %v", err)
+	}
+	if dbCfg.SSLMode != "verify-full" || dbCfg.StatementTimeoutMs != 8000 {
+		t.Fatalf("unexpected resolved mTLS/timeout settings: %+v", dbCfg)
+	}
+
+	dsn := dbCfg.DSN()
+	for _, token := range []string{
+		"sslmode=verify-full",
+		"sslrootcert=%2Fetc%2Fbastien%2Ftls%2Fca.crt",
+		"sslcert=%2Fetc%2Fbastien%2Ftls%2Fwatchdog-agent.crt",
+		"sslkey=%2Fetc%2Fbastien%2Ftls%2Fwatchdog-agent.key",
+		"statement_timeout%3D8000",
+	} {
+		if !strings.Contains(dsn, token) {
+			t.Errorf("expected DSN to include %q, got %s", token, dsn)
+		}
+	}
+
+	if !strings.Contains(FleetErrorLogsSchemaSQL, "add_compression_policy") ||
+		!strings.Contains(FleetErrorLogsSchemaSQL, "add_retention_policy") {
+		t.Fatal("FleetErrorLogsSchemaSQL must declare both compression and retention policies")
+	}
 }

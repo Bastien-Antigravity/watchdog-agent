@@ -16,7 +16,7 @@ verify-standalone:
 build:
 	@echo "Building watchdog-agent (version $(VERSION))..."
 	@mkdir -p bin
-	@if [ -f "go.mod" ]; then go build -ldflags="$(LDFLAGS)" -o bin/watchdog-agent ./main.go; fi
+	@if [ -f "go.mod" ]; then go build -ldflags="$(LDFLAGS)" -o bin/watchdog-agent ./cmd/watchdog-agent; fi
 
 test:
 	@echo "Running tests (version $(VERSION))..."

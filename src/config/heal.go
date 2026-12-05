@@ -1,5 +1,7 @@
 package config
 
+// cli:allow-print
+
 // =============================================================================
 // ESSENTIAL PROCESS:
 // Automated configuration symlink self-healing subsystem. Audits, verifies,
@@ -21,12 +23,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/Bastien-Antigravity/watchdog-agent/src/supervisor"
 )
 
 // -----------------------------------------------------------------------------
 
+// SymlinkTarget pairs a workspace-relative link location with its expected relative target.
 type SymlinkTarget struct {
 	Path   string
 	Target string
@@ -34,9 +35,24 @@ type SymlinkTarget struct {
 
 // -----------------------------------------------------------------------------
 
-// HealSymlinks heals ecosystem configuration symlinks pointing to the central native.yaml
-func HealSymlinks(rootDir string) error {
-	supervisor.LogInfo("watchdog", "Healing/verifying ecosystem configuration symlinks...")
+func healLog(logFn func(string, ...interface{}), format string, args ...interface{}) {
+	if logFn != nil {
+		logFn(format, args...)
+		return
+	}
+	fmt.Printf("[watchdog] "+format+"\n", args...)
+}
+
+// -----------------------------------------------------------------------------
+
+// HealSymlinks heals ecosystem configuration symlinks pointing to the central native.yaml.
+func HealSymlinks(rootDir string, logFns ...func(string, ...interface{})) error {
+	var logFn func(string, ...interface{})
+	if len(logFns) > 0 {
+		logFn = logFns[0]
+	}
+
+	healLog(logFn, "Healing/verifying ecosystem configuration symlinks...")
 
 	baseConfigPath := "docker-deployment/modes/local/config/native.yaml"
 	if _, err := os.Stat(filepath.Join(rootDir, baseConfigPath)); os.IsNotExist(err) {
@@ -58,10 +74,14 @@ func HealSymlinks(rootDir string) error {
 		{"tele-remote/standalone.yaml", "../" + baseConfigPath},
 		{"universal-logger/standalone.yaml", "../" + baseConfigPath},
 		{"watchdog-agent/standalone.yaml", "../" + baseConfigPath},
+		{"watchdog-agent/cmd/watchdog-agent/standalone.yaml", "../../../" + baseConfigPath},
 		{"web-interface/standalone.yaml", "../" + baseConfigPath},
 		{"docker-deployment/modes/local/inventory.json", "../../../obsidian-brain/05-Fleet-Operation/00-Repo-Control/inventory.json"},
 		{"docker-deployment/modes/docker/inventory.json", "../../../obsidian-brain/05-Fleet-Operation/00-Repo-Control/inventory.json"},
 		{"docker-deployment/modes/production/inventory.json", "../../../obsidian-brain/05-Fleet-Operation/00-Repo-Control/inventory.json"},
+	}
+	if _, err := os.Stat(filepath.Join(rootDir, "docker-deployment", "fleet.sh")); err == nil {
+		targets = append(targets, SymlinkTarget{"fleet.sh", "docker-deployment/fleet.sh"})
 	}
 
 	for _, t := range targets {
@@ -74,7 +94,7 @@ func HealSymlinks(rootDir string) error {
 		lInfo, err := os.Lstat(absPath)
 		if err != nil {
 			if os.IsNotExist(err) {
-				supervisor.LogInfo("watchdog", "Creating config link: %s -> %s", t.Path, t.Target)
+				healLog(logFn, "Creating config link: %s -> %s", t.Path, t.Target)
 				if err := safeLinkOrCopy(t.Target, absPath, rootDir); err != nil {
 					return fmt.Errorf("failed to link/copy config %s: %w", absPath, err)
 				}
@@ -91,7 +111,7 @@ func HealSymlinks(rootDir string) error {
 			if linkTarget == t.Target {
 				continue
 			}
-			supervisor.LogInfo("watchdog", "Correcting config link target for %s (pointing to %s, should be %s)", t.Path, linkTarget, t.Target)
+			healLog(logFn, "Correcting config link target for %s (pointing to %s, should be %s)", t.Path, linkTarget, t.Target)
 			if err := os.Remove(absPath); err != nil {
 				return fmt.Errorf("failed to remove incorrect symlink %s: %w", absPath, err)
 			}
@@ -102,7 +122,7 @@ func HealSymlinks(rootDir string) error {
 			if lInfo.Size() > 0 {
 				continue
 			}
-			supervisor.LogInfo("watchdog", "Updating config file at %s", t.Path)
+			healLog(logFn, "Updating config file at %s", t.Path)
 			if err := os.RemoveAll(absPath); err != nil {
 				return fmt.Errorf("failed to remove regular file %s: %w", absPath, err)
 			}
@@ -111,7 +131,7 @@ func HealSymlinks(rootDir string) error {
 			}
 		}
 	}
-	supervisor.LogInfo("watchdog", "Ecosystem configuration symlinks healed successfully.")
+	healLog(logFn, "Ecosystem configuration symlinks healed successfully.")
 	return nil
 }
 
@@ -138,5 +158,9 @@ func safeLinkOrCopy(targetRel, destAbs, rootDir string) error {
 			return fmt.Errorf("failed to read source file %s: %w", sourceAbs, err)
 		}
 	}
-	return os.WriteFile(destAbs, data, 0644)
+	mode := os.FileMode(0644)
+	if strings.HasSuffix(destAbs, ".sh") {
+		mode = 0755
+	}
+	return os.WriteFile(destAbs, data, mode)
 }

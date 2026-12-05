@@ -1,9 +1,12 @@
 package shipper
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -287,5 +290,146 @@ func TestShipper_SkipsForwardedEntriesInMainLog(t *testing.T) {
 	}
 	if len(batch) != 1 || batch[0].ServiceName != "log_server" {
 		t.Fatalf("expected only log_server entry from _main.log, got %+v", batch)
+	}
+}
+
+type chaosBatchDB struct {
+	mu       sync.Mutex
+	failNext bool
+	closed   int
+	inserted []*ParsedErrorLog
+}
+
+func (c *chaosBatchDB) InsertBatch(_ context.Context, entries []*ParsedErrorLog) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failNext {
+		c.failNext = false
+		return errors.New("pq: unexpected EOF during batch commit")
+	}
+	c.inserted = append(c.inserted, entries...)
+	return nil
+}
+
+func (c *chaosBatchDB) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed++
+	return nil
+}
+
+func TestShipper_DBConnectionDropMidBatch_FreezesOffsetsAndRecovers(t *testing.T) {
+	tempDir := t.TempDir()
+	logDir := filepath.Join(tempDir, "config-server", "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatalf("mkdir failed: %v", err)
+	}
+	logFile := filepath.Join(logDir, "config-server.log")
+	line1 := "2026-11-11T10:00:00.000000000Z    host-01      config_server          ERROR      server.go            Serve                     50     db partition test one\n"
+	line2 := "2026-11-11T10:00:01.000000000Z    host-01      config_server          CRITICAL   server.go            Serve                     51     db partition test two\n"
+	if err := os.WriteFile(logFile, []byte(line1+line2), 0o644); err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+
+	fakeDB := &chaosBatchDB{failNext: true}
+	shipper, err := NewLogShipper(Config{
+		RootDir:        tempDir,
+		CheckpointPath: filepath.Join(tempDir, ".shipper_offsets.json"),
+		DBConfig:       testDummyDBConfig(),
+		DBDialer: func(_ DBConfig) (BatchInserter, error) {
+			return fakeDB, nil
+		},
+		Logger: testLogger(),
+	})
+	if err != nil {
+		t.Fatalf("NewLogShipper failed: %v", err)
+	}
+
+	// Pass 1: DB drops mid-batch -> error returned, pool closed, checkpoint offset stays strictly at 0
+	if _, err := shipper.ScanAndShip(t.Context()); err == nil {
+		t.Fatal("expected mid-batch DB drop error on first ScanAndShip")
+	}
+	if off, _ := shipper.cm.GetOffset(logFile); off != 0 {
+		t.Fatalf("expected offset frozen at 0 after mid-batch drop, got %d", off)
+	}
+	if fakeDB.closed != 1 {
+		t.Fatalf("expected broken DB client to be closed once, got %d", fakeDB.closed)
+	}
+
+	// Pass 2: DB recovers via dialDB -> frozen lines are re-shipped without loss and checkpoint advances
+	shipped, err := shipper.ScanAndShip(t.Context())
+	if err != nil {
+		t.Fatalf("expected recovery ScanAndShip to succeed, got %v", err)
+	}
+	if shipped != 2 || len(fakeDB.inserted) != 2 {
+		t.Fatalf("expected 2 recovered entries shipped, got shipped=%d inserted=%d", shipped, len(fakeDB.inserted))
+	}
+	if off, _ := shipper.cm.GetOffset(logFile); off != int64(len(line1)+len(line2)) {
+		t.Fatalf("expected checkpoint offset %d after recovery, got %d", len(line1)+len(line2), off)
+	}
+}
+
+func TestShipper_MidStreamRotationInodeSwapAndPermissionDenied(t *testing.T) {
+	tempDir := t.TempDir()
+	svcADir := filepath.Join(tempDir, "svc-a", "logs")
+	svcBDir := filepath.Join(tempDir, "svc-b", "logs")
+	if err := os.MkdirAll(svcADir, 0o755); err != nil {
+		t.Fatalf("mkdir svc-a: %v", err)
+	}
+	if err := os.MkdirAll(svcBDir, 0o755); err != nil {
+		t.Fatalf("mkdir svc-b: %v", err)
+	}
+
+	unreadableLog := filepath.Join(svcADir, "svc-a.log")
+	healthyLog := filepath.Join(svcBDir, "svc-b.log")
+	firstGen := "2026-11-11T10:00:00Z node-1 svc-b ERROR main.go Run 10 Pre-rotation error one\n"
+	if err := os.WriteFile(unreadableLog, []byte(firstGen), 0o000); err != nil {
+		t.Fatalf("write unreadable: %v", err)
+	}
+	defer os.Chmod(unreadableLog, 0o644)
+
+	if err := os.WriteFile(healthyLog, []byte(firstGen), 0o644); err != nil {
+		t.Fatalf("write healthy: %v", err)
+	}
+
+	fakeDB := &chaosBatchDB{}
+	shipper, err := NewLogShipper(Config{
+		RootDir:        tempDir,
+		CheckpointPath: filepath.Join(tempDir, ".shipper_offsets.json"),
+		DBConfig:       testDummyDBConfig(),
+		DBDialer: func(_ DBConfig) (BatchInserter, error) {
+			return fakeDB, nil
+		},
+		Logger: testLogger(),
+	})
+	if err != nil {
+		t.Fatalf("NewLogShipper: %v", err)
+	}
+
+	shipped1, err := shipper.ScanAndShip(t.Context())
+	if err != nil {
+		t.Fatalf("ScanAndShip pass 1 failed: %v", err)
+	}
+	if shipped1 != 1 {
+		t.Fatalf("expected 1 entry from healthy log despite unreadable sibling, got %d", shipped1)
+	}
+
+	// Atomically rotate healthyLog via rename + larger replacement file (new inode, larger size >= old offset)
+	rotatedPath := healthyLog + ".1"
+	if err := os.Rename(healthyLog, rotatedPath); err != nil {
+		t.Fatalf("rename failed: %v", err)
+	}
+	secondGen := "2026-11-11T10:00:02Z node-1 svc-b ERROR main.go Run 12 Post-rotation larger payload line alpha\n" +
+		"2026-11-11T10:00:03Z node-1 svc-b CRITICAL main.go Run 13 Post-rotation larger payload line beta\n"
+	if err := os.WriteFile(healthyLog, []byte(secondGen), 0o644); err != nil {
+		t.Fatalf("write secondGen: %v", err)
+	}
+
+	shipped2, err := shipper.ScanAndShip(t.Context())
+	if err != nil {
+		t.Fatalf("ScanAndShip pass 2 failed: %v", err)
+	}
+	if shipped2 != 2 {
+		t.Fatalf("expected inode-swap rotation with larger file size to reset offset to 0 and ship 2 lines, got %d", shipped2)
 	}
 }

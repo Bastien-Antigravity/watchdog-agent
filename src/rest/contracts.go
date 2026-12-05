@@ -127,7 +127,7 @@ func BuildExchangeContracts(appConfig *toolbox_config.AppConfig, supervisedNames
 			Framing:   "JSON payloads over NATS subjects (5s heartbeat + 60s debounced incidents)",
 			Auth:      "Capability nats credentials",
 			Summary:   "Publishes periodic node process heartbeats and real-time fleet error incidents parsed by the log shipper.",
-			Source:    "watchdog-agent/src/control/control_plane.go + src/shipper/incident.go",
+			Source:    "watchdog-agent/src/messaging/nats_bus.go + src/shipper/incident.go",
 			Peers: []toolbox_spec.ContractPeer{
 				{Service: "nats", Role: "broker", Description: "Central message bus carrying watchdog heartbeats & incident triggers"},
 				{Service: "agent_squad", Role: "consumer", Description: "Subscribes to fleet incidents for automated AI triage"},

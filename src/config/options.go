@@ -21,20 +21,14 @@ package config
 import (
 	"os"
 	"strings"
+
+	"github.com/Bastien-Antigravity/watchdog-agent/src/models"
 )
 
 // -----------------------------------------------------------------------------
 
-// RuntimeOptions encapsulates all resolved feature switches and runtime modes.
-type RuntimeOptions struct {
-	Mode      string
-	Supervise bool
-	Shipper   bool
-	REST      bool
-	Build     bool
-	Profile   string
-	IsDocker  bool
-}
+// RuntimeOptions aliases models.RuntimeOptions for config package callers.
+type RuntimeOptions = models.RuntimeOptions
 
 // -----------------------------------------------------------------------------
 
@@ -47,7 +41,7 @@ func ResolveRuntimeOptions(
 	restFlag bool,
 	buildFlag bool,
 	profileFlag string,
-) RuntimeOptions {
+) models.RuntimeOptions {
 	isDocker := os.Getenv("DOCKER_ENV") == "true"
 
 	mode := strings.ToLower(modeFlag)
@@ -95,7 +89,7 @@ func ResolveRuntimeOptions(
 		rest = val == "true" || val == "1"
 	}
 
-	return RuntimeOptions{
+	return models.RuntimeOptions{
 		Mode:      mode,
 		Supervise: supervise,
 		Shipper:   shipper,

@@ -25,35 +25,18 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/Bastien-Antigravity/watchdog-agent/src/interfaces"
+	"github.com/Bastien-Antigravity/watchdog-agent/src/models"
 )
 
 // -----------------------------------------------------------------------------
 
-// IncidentEvent represents a real-time actionable error payload sent to the Squad Agent.
-type IncidentEvent struct {
-	IncidentID      string    `json:"incident_id"`
-	BrainID         string    `json:"brain_id"`
-	EventHash       string    `json:"event_hash"`
-	Timestamp       time.Time `json:"timestamp"`
-	ServiceName     string    `json:"service_name"`
-	Hostname        string    `json:"hostname"`
-	Level           int       `json:"level"`
-	LevelStr        string    `json:"level_str"`
-	Filename        string    `json:"filename"`
-	FunctionName    string    `json:"function_name"`
-	LineNumber      string    `json:"line_number"`
-	Message         string    `json:"message"`
-	StackTrace      string    `json:"stack_trace,omitempty"`
-	OccurrenceCount int       `json:"occurrence_count"`
-	SuggestedAction string    `json:"suggested_action,omitempty"`
-}
+// IncidentEvent aliases models.IncidentEvent for shipper package callers.
+type IncidentEvent = models.IncidentEvent
 
-// -----------------------------------------------------------------------------
-
-// IncidentPublisher interface defines the contract for dispatching incidents.
-type IncidentPublisher interface {
-	PublishIncident(ctx context.Context, inc *IncidentEvent) error
-}
+// IncidentPublisher aliases interfaces.IncidentPublisher for shipper package callers.
+type IncidentPublisher = interfaces.IncidentPublisher
 
 // -----------------------------------------------------------------------------
 

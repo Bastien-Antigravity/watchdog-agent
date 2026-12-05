@@ -1,4 +1,4 @@
-package server
+package core
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 )
 
 func TestController_PauseAndResumeService(t *testing.T) {
-	// Setup test services in supervisor
 	testSvc := &supervisor.Service{
 		Name:         "test-svc",
 		CapName:      "test_svc",
@@ -22,7 +21,6 @@ func TestController_PauseAndResumeService(t *testing.T) {
 	ctrl := NewController("127.0.0.1:5432", "127.0.0.1:8090")
 	ctx := context.Background()
 
-	// Initial status: not paused
 	status, err := ctrl.GetStatus(ctx)
 	if err != nil {
 		t.Fatalf("GetStatus failed: %v", err)
@@ -34,7 +32,6 @@ func TestController_PauseAndResumeService(t *testing.T) {
 		t.Fatalf("expected service not paused initially")
 	}
 
-	// 1. Pause Service
 	if err := ctrl.PauseService(ctx, "test-svc"); err != nil {
 		t.Fatalf("PauseService failed: %v", err)
 	}
@@ -43,7 +40,6 @@ func TestController_PauseAndResumeService(t *testing.T) {
 		t.Fatalf("expected service to be paused")
 	}
 
-	// Simulate crash loop trip
 	testSvc.Mu.Lock()
 	testSvc.InCrashLoop = true
 	testSvc.CrashTimes = []time.Time{time.Now(), time.Now(), time.Now()}
@@ -54,7 +50,6 @@ func TestController_PauseAndResumeService(t *testing.T) {
 		t.Fatalf("expected InCrashLoop=true and CrashCount=3, got %+v", status.Services[0])
 	}
 
-	// 2. Resume Service
 	if err := ctrl.ResumeService(ctx, "test-svc"); err != nil {
 		t.Fatalf("ResumeService failed: %v", err)
 	}
@@ -66,7 +61,6 @@ func TestController_PauseAndResumeService(t *testing.T) {
 		t.Fatalf("expected InCrashLoop=false and CrashCount=0 after resume, got %+v", status.Services[0])
 	}
 
-	// 3. RestartService on a crash-loop paused service must clear Paused/InCrashLoop/CrashCount
 	testSvc.Mu.Lock()
 	testSvc.Paused = true
 	testSvc.InCrashLoop = true

@@ -116,6 +116,50 @@ func TestIsServiceReady_HTTPHealthCheck(t *testing.T) {
 	if IsServiceReady(svc, 500*time.Millisecond) {
 		t.Fatal("expected HTTP 503 health endpoint to report service not ready")
 	}
+
+	// Dual readiness: if primary TCP port is configured but NOT listening yet, HTTP 200 alone must NOT mark ready
+	healthy.Store(true)
+	svcWithClosedTCP := &Service{
+		Name:      "config-server",
+		IP:        "127.0.0.1",
+		Port:      "65534",
+		HealthURL: srv.URL + "/api/v1/status",
+	}
+	if IsServiceReady(svcWithClosedTCP, 100*time.Millisecond) {
+		t.Fatal("expected service with closed primary TCP port to report NOT ready even if REST HealthURL returns 200")
+	}
+}
+
+// -----------------------------------------------------------------------------
+
+func TestShutdownTiers_ReverseTopologicalOrder(t *testing.T) {
+	svcs := []*Service{
+		{Name: "log-server", Deps: nil},
+		{Name: "nats-server", Deps: nil},
+		{Name: "timescale-db", Deps: nil},
+		{Name: "config-server", Deps: []string{"log-server"}},
+		{Name: "tele-remote", Deps: []string{"log-server", "config-server"}},
+		{Name: "squad-agent", Deps: []string{"log-server", "config-server", "nats-server", "timescale-db"}},
+		{Name: "notif-server", Deps: []string{"log-server", "config-server", "tele-remote"}},
+	}
+
+	tiers := ShutdownTiers(svcs)
+	if len(tiers) != 4 {
+		t.Fatalf("expected 4 reverse shutdown tiers, got %d", len(tiers))
+	}
+	if len(tiers[0]) != 1 || tiers[0][0].Name != "notif-server" {
+		t.Fatalf("expected leaf tier[0] to be [notif-server], got %+v", tiers[0])
+	}
+	if len(tiers[2]) != 1 || tiers[2][0].Name != "config-server" {
+		t.Fatalf("expected tier[2] to be [config-server], got %+v", tiers[2])
+	}
+	rootNames := make(map[string]bool)
+	for _, s := range tiers[3] {
+		rootNames[s.Name] = true
+	}
+	if !rootNames["log-server"] || !rootNames["nats-server"] || !rootNames["timescale-db"] {
+		t.Fatalf("expected root tier[3] to contain log-server, nats-server, timescale-db; got %v", rootNames)
+	}
 }
 
 // -----------------------------------------------------------------------------

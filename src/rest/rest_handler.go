@@ -24,7 +24,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Bastien-Antigravity/watchdog-agent/src/core"
+	"github.com/Bastien-Antigravity/watchdog-agent/src/interfaces"
+	"github.com/Bastien-Antigravity/watchdog-agent/src/models"
 	"github.com/Bastien-Antigravity/watchdog-agent/src/supervisor"
 
 	toolbox_config "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/config"
@@ -39,12 +40,12 @@ var mfeJS string
 // RESTHandler handles HTTP management requests for watchdog
 type RESTHandler struct {
 	logger    unilog_interfaces.Logger
-	control   core.WatchdogController
+	control   interfaces.WatchdogController
 	appConfig *toolbox_config.AppConfig
 }
 
 // NewRESTHandler creates a new RESTHandler instance
-func NewRESTHandler(control core.WatchdogController, logger unilog_interfaces.Logger) *RESTHandler {
+func NewRESTHandler(control interfaces.WatchdogController, logger unilog_interfaces.Logger) *RESTHandler {
 	return &RESTHandler{
 		logger:  logger,
 		control: control,
@@ -86,10 +87,10 @@ func (h *RESTHandler) handleStatus(w http.ResponseWriter, r *http.Request) {
 
 	statusInfo, err := h.control.GetStatus(r.Context())
 	if err != nil {
-		h.sendJSON(w, core.WatchdogStatusInfo{
+		h.sendJSON(w, models.WatchdogStatusInfo{
 			Healthy:   false,
 			Status:    "Error",
-			Timestamp: time.Now().Unix(),
+			Timestamp: time.Now().UTC().Unix(),
 		})
 		return
 	}

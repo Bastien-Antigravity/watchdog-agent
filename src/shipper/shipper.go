@@ -33,6 +33,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Bastien-Antigravity/watchdog-agent/src/interfaces"
+
 	toolbox_conn "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/conn_manager"
 	toolbox_connectivity "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/connectivity"
 	toolbox_logger "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/logger"
@@ -41,6 +43,9 @@ import (
 // -----------------------------------------------------------------------------
 
 const defaultMaxBatchSize = 500
+
+// BatchInserter aliases interfaces.BatchInserter for shipper package callers.
+type BatchInserter = interfaces.BatchInserter
 
 // Config configures the LogShipper engine.
 type Config struct {
@@ -51,6 +56,7 @@ type Config struct {
 	MaxBatchSize   int
 	BrainID        string
 	DBConfig       DBConfig
+	DBDialer       func(DBConfig) (BatchInserter, error)
 	Notifier       IncidentPublisher
 	Logger         toolbox_logger.Logger
 }
@@ -59,7 +65,8 @@ type Config struct {
 type LogShipper struct {
 	cfg            Config
 	cm             *CheckpointManager
-	db             *DBClient
+	db             BatchInserter
+	dialDB         func(DBConfig) (BatchInserter, error)
 	throttler      *IncidentThrottler
 	reconnStrategy *toolbox_conn.NetworkManager
 	logger         toolbox_logger.Logger
@@ -98,16 +105,24 @@ func NewLogShipper(cfg Config) (*LogShipper, error) {
 		return nil, fmt.Errorf("failed to init checkpoint manager: %w", err)
 	}
 
+	dialer := cfg.DBDialer
+	if dialer == nil {
+		dialer = func(c DBConfig) (BatchInserter, error) {
+			return NewDBClient(c)
+		}
+	}
+
 	shipper := &LogShipper{
 		cfg:            cfg,
 		cm:             cm,
+		dialDB:         dialer,
 		throttler:      NewIncidentThrottler(60 * time.Second),
 		reconnStrategy: toolbox_conn.NewCriticalStrategy(cfg.Logger),
 		logger:         cfg.Logger,
 	}
 
 	// Non-fatal initial DB/schema check: offline DB or pending schema freezes cursors until recovery.
-	if dbClient, err := NewDBClient(cfg.DBConfig); err == nil {
+	if dbClient, err := dialer(cfg.DBConfig); err == nil {
 		shipper.db = dbClient
 		shipper.logger.Info("Database schema verified: watchdog_agent.fleet_error_logs ready")
 	} else {
@@ -208,7 +223,7 @@ func (s *LogShipper) ensureConnected() error {
 	if !s.reconnNextTry.IsZero() && time.Now().Before(s.reconnNextTry) {
 		return fmt.Errorf("database connection unavailable (retrying after %s)", time.Until(s.reconnNextTry).Round(time.Millisecond))
 	}
-	dbClient, err := NewDBClient(s.cfg.DBConfig)
+	dbClient, err := s.dialDB(s.cfg.DBConfig)
 	if err != nil {
 		delay := s.reconnStrategy.GetNextDelay(s.reconnAttempt)
 		s.reconnAttempt++
@@ -234,7 +249,16 @@ func isOwnLogServerEntry(entry *ParsedErrorLog) bool {
 
 // tailSingleFile reads complete newline-terminated lines from lastOffset up to maxRemaining errors.
 func (s *LogShipper) tailSingleFile(filePath string, maxRemaining int) ([]*ParsedErrorLog, *pendingOffset, bool) {
-	fi, err := os.Stat(filePath)
+	f, err := os.Open(filePath)
+	if err != nil {
+		if os.IsPermission(err) {
+			s.logger.Warning("Skipping unreadable log file %s (permission denied): %v", filePath, err)
+		}
+		return nil, nil, false
+	}
+	defer f.Close()
+
+	fi, err := f.Stat()
 	if err != nil {
 		return nil, nil, false
 	}
@@ -249,12 +273,6 @@ func (s *LogShipper) tailSingleFile(filePath string, maxRemaining int) ([]*Parse
 	if currentSize <= lastOffset {
 		return nil, nil, false
 	}
-
-	f, err := os.Open(filePath)
-	if err != nil {
-		return nil, nil, false
-	}
-	defer f.Close()
 
 	if _, err := f.Seek(lastOffset, io.SeekStart); err != nil {
 		return nil, nil, false
