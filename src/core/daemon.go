@@ -145,8 +145,22 @@ func startSupervision(cfg *toolbox_config.AppConfig, appLogger unilog_interfaces
 		}
 	}
 
-	if opts.Build {
-		for _, svc := range supervisor.Services {
+	for _, svc := range supervisor.Services {
+		needsBuild := opts.Build
+		if !needsBuild && svc.BuildCmd != "" && utils.IsLocal(svc.IP, localIPs) {
+			fields := strings.Fields(svc.RunCmd)
+			if len(fields) > 0 {
+				binPath := fields[0]
+				if !filepath.IsAbs(binPath) {
+					binPath = filepath.Join(svc.WorkDir, binPath)
+				}
+				if _, statErr := os.Stat(binPath); os.IsNotExist(statErr) {
+					appLogger.Warning("Binary missing for service '%s' (%s). Triggering automatic rebuild...", svc.Name, binPath)
+					needsBuild = true
+				}
+			}
+		}
+		if needsBuild {
 			if err := supervisor.BuildService(svc); err != nil {
 				appLogger.Critical("Build failed for '%s': %v", svc.Name, err)
 				os.Exit(1)
