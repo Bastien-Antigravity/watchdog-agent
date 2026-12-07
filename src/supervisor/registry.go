@@ -307,7 +307,7 @@ func RegisterServices(rootDir, defaultHost string, cfg *toolbox_config.AppConfig
 			}
 
 			args := []string{"-js", "-sd", storeDir, "-p", svc.Port, "-a", svc.IP, "-n", serverName}
-			if httpPort != "" {
+			if httpPort != "" && !isOutsideLoopback {
 				args = append(args, "-m", httpPort)
 			}
 			if tlsEnabled {

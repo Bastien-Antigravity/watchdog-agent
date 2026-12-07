@@ -1,3 +1,14 @@
+---
+microservice: watchdog-agent
+type: repository
+status: active
+tags:
+- '#service/watchdog-agent'
+- '#type/repository'
+- '#state/active'
+- '#zone/3-fleet'
+---
+
 # 🛰️ watchdog-agent
 
 Resilient process supervisor, cross-platform lifecycle manager, and telemetry coordinator for the Bastien-Antigravity microservice ecosystem.

@@ -2,6 +2,11 @@
 microservice: watchdog-agent
 type: governance
 status: active
+tags:
+- '#service/watchdog-agent'
+- '#type/governance'
+- '#state/active'
+- '#zone/3-fleet'
 ---
 
 # ⚡ AI Initialization: watchdog-agent

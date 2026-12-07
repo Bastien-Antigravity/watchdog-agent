@@ -235,3 +235,52 @@ func TestDBConfig_DSN_StatementTimeoutAndMTLS(t *testing.T) {
 		t.Fatal("FleetErrorLogsSchemaSQL must declare both compression and retention policies")
 	}
 }
+
+func TestResolveDBConfigWithAppConfig_CompactSSLModeLocalTLSAndScopedRole(t *testing.T) {
+	cfg := &toolbox_config.AppConfig{
+		Config: &distributed_config.Config{
+			Config: &dcore.Config{
+				Capabilities: map[string]interface{}{
+					"timescale_db": map[string]interface{}{
+						"ip":       "timescale-db",
+						"port":     "5432",
+						"user":     "dbuser",
+						"password": "fallback_password",
+						"db_name":  "obsidiandb",
+						"sslmode":  "verify-full",
+					},
+					"watchdog_agent": map[string]interface{}{
+						"db_name": "obsidiandb",
+					},
+				},
+			},
+		},
+		Local: map[string]interface{}{
+			"watchdog_agent": map[string]interface{}{
+				"db_user":     "watchdog_shipper",
+				"db_password": "shipper_password",
+			},
+			"tls": map[string]interface{}{
+				"ca_file":   "/etc/bastien/tls/ca.crt",
+				"cert_file": "/etc/bastien/tls/watchdog-agent.crt",
+				"key_file":  "/etc/bastien/tls/watchdog-agent.key",
+			},
+		},
+	}
+
+	dbCfg, err := ResolveDBConfigWithAppConfig(cfg)
+	if err != nil {
+		t.Fatalf("ResolveDBConfigWithAppConfig failed: %v", err)
+	}
+	if dbCfg.User != "watchdog_shipper" || dbCfg.Password != "shipper_password" {
+		t.Fatalf("expected scoped watchdog_shipper credentials, got user=%q", dbCfg.User)
+	}
+	if dbCfg.SSLMode != "verify-full" {
+		t.Fatalf("expected compact sslmode=verify-full to be honored, got %q", dbCfg.SSLMode)
+	}
+	if dbCfg.SSLRootCert != "/etc/bastien/tls/ca.crt" ||
+		dbCfg.SSLCertFile != "/etc/bastien/tls/watchdog-agent.crt" ||
+		dbCfg.SSLKeyFile != "/etc/bastien/tls/watchdog-agent.key" {
+		t.Fatalf("expected local.tls cert paths fallback, got %+v", dbCfg)
+	}
+}

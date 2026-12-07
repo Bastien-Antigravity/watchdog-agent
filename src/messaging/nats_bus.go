@@ -53,9 +53,9 @@ type BusClient struct {
 
 // NewBusClient resolves NATS configuration from validated AppConfig on cold startup.
 func NewBusClient(cfg *toolbox_config.AppConfig, l toolbox_logger.Logger) (*BusClient, error) {
-	var natsCfg toolbox_messaging.NatsConfig
-	if err := cfg.GetCapability("nats", &natsCfg); err != nil {
-		return nil, fmt.Errorf("failed to resolve nats capability: %w", err)
+	natsCfg, err := toolbox_messaging.ResolveNatsConfig(cfg, "watchdog-agent")
+	if err != nil {
+		return nil, err
 	}
 	if natsCfg.ClientID == "" {
 		natsCfg.ClientID = "watchdog-agent"

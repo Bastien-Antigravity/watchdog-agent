@@ -63,6 +63,7 @@ type TimescaleDBCap struct {
 	DBName             string      `json:"db_name"`
 	SSLCert            interface{} `json:"ssl_cert"`
 	SSLMode            string      `json:"ssl_mode"`
+	SSLModeCompact     string      `json:"sslmode"`
 	SSLRootCert        string      `json:"ssl_root_cert"`
 	SSLCertFile        string      `json:"ssl_cert_file"`
 	SSLKeyFile         string      `json:"ssl_key_file"`
@@ -80,7 +81,10 @@ type WatchdogTLSConfig struct {
 type WatchdogErrorDBCap struct {
 	DBName             string            `json:"db_name"`
 	BrainID            string            `json:"brain_id"`
+	User               string            `json:"user"`
+	Password           string            `json:"password"`
 	SSLMode            string            `json:"ssl_mode"`
+	SSLModeCompact     string            `json:"sslmode"`
 	StatementTimeoutMs int               `json:"statement_timeout_ms"`
 	TLS                WatchdogTLSConfig `json:"tls"`
 }
@@ -120,37 +124,74 @@ func ResolveDBConfigWithAppConfig(appConfig *toolbox_config.AppConfig) (DBConfig
 	if err != nil {
 		return DBConfig{}, fmt.Errorf("invalid timescale_db port %q: %w", tsCap.Port, err)
 	}
-	password, err := appConfig.DecryptSecret(tsCap.Password)
+	var wdCap WatchdogErrorDBCap
+	_ = appConfig.GetCapability("watchdog_agent", &wdCap)
+
+	user := tsCap.User
+	if wdCap.User != "" {
+		user = wdCap.User
+	}
+	if localUser := appConfig.GetLocalString("watchdog_agent.db_user"); localUser != "" {
+		user = localUser
+	}
+
+	rawPassword := tsCap.Password
+	if wdCap.Password != "" {
+		rawPassword = wdCap.Password
+	}
+	if localPwd := appConfig.GetLocalString("watchdog_agent.db_password"); localPwd != "" {
+		rawPassword = localPwd
+	}
+	password, err := appConfig.DecryptSecret(rawPassword)
 	if err != nil {
 		return DBConfig{}, fmt.Errorf("failed to decrypt timescale_db password: %w", err)
 	}
-
-	var wdCap WatchdogErrorDBCap
-	_ = appConfig.GetCapability("watchdog_agent", &wdCap)
 
 	sslMode := "disable"
 	if tsCap.SSLCert == true || tsCap.SSLCert == "true" {
 		sslMode = "require"
 	}
+	if tsCap.SSLModeCompact != "" {
+		sslMode = tsCap.SSLModeCompact
+	}
 	if tsCap.SSLMode != "" {
 		sslMode = tsCap.SSLMode
+	}
+	if wdCap.SSLModeCompact != "" {
+		sslMode = wdCap.SSLModeCompact
 	}
 	if wdCap.SSLMode != "" {
 		sslMode = wdCap.SSLMode
 	}
+	if localSSL := appConfig.GetLocalString("watchdog_agent.sslmode"); localSSL != "" {
+		sslMode = localSSL
+	}
 
+	localTLS := appConfig.GetLocalTLSConfig("watchdog_agent")
 	sslRootCert := tsCap.SSLRootCert
 	sslCertFile := tsCap.SSLCertFile
 	sslKeyFile := tsCap.SSLKeyFile
 	if sslMode != "disable" {
-		if sslRootCert == "" && wdCap.TLS.CAFile != "" {
-			sslRootCert = wdCap.TLS.CAFile
+		if sslRootCert == "" {
+			if wdCap.TLS.CAFile != "" {
+				sslRootCert = wdCap.TLS.CAFile
+			} else if localTLS.CAFile != "" {
+				sslRootCert = localTLS.CAFile
+			}
 		}
-		if sslCertFile == "" && wdCap.TLS.CertFile != "" {
-			sslCertFile = wdCap.TLS.CertFile
+		if sslCertFile == "" {
+			if wdCap.TLS.CertFile != "" {
+				sslCertFile = wdCap.TLS.CertFile
+			} else if localTLS.CertFile != "" {
+				sslCertFile = localTLS.CertFile
+			}
 		}
-		if sslKeyFile == "" && wdCap.TLS.KeyFile != "" {
-			sslKeyFile = wdCap.TLS.KeyFile
+		if sslKeyFile == "" {
+			if wdCap.TLS.KeyFile != "" {
+				sslKeyFile = wdCap.TLS.KeyFile
+			} else if localTLS.KeyFile != "" {
+				sslKeyFile = localTLS.KeyFile
+			}
 		}
 	}
 
@@ -170,7 +211,7 @@ func ResolveDBConfigWithAppConfig(appConfig *toolbox_config.AppConfig) (DBConfig
 	return DBConfig{
 		Host:               tsCap.IP,
 		Port:               port,
-		User:               tsCap.User,
+		User:               user,
 		Password:           password,
 		DBName:             dbName,
 		SSLMode:            sslMode,
@@ -311,8 +352,13 @@ END $$;
 CREATE INDEX IF NOT EXISTS idx_fleet_error_brain_svc_time ON watchdog_agent.fleet_error_logs (brain_id, service_name, timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_fleet_error_level_time ON watchdog_agent.fleet_error_logs (level, timestamp DESC);`
 
-// EnsureSchema creates schema 'watchdog_agent', table 'fleet_error_logs', hypertable, and retention if missing.
+// EnsureSchema verifies that watchdog_agent.fleet_error_logs already exists (allowing
+// least-privilege watchdog_shipper connections without DDL grants) and runs DDL only when missing.
 func (c *DBClient) EnsureSchema(ctx context.Context) error {
+	var existing sql.NullString
+	if err := c.db.QueryRowContext(ctx, "SELECT to_regclass('watchdog_agent.fleet_error_logs')").Scan(&existing); err == nil && existing.Valid && existing.String != "" {
+		return nil
+	}
 	_, err := c.db.ExecContext(ctx, FleetErrorLogsSchemaSQL)
 	return err
 }

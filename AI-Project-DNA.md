@@ -1,7 +1,3 @@
-# Metadata
-- Version: 0.0.1
-- Classification: Level 1 Microservice
-
 ---
 microservice: watchdog-agent
 type: project-dna
@@ -10,9 +6,14 @@ tags:
 - '#service/watchdog-agent'
 - '#type/project-dna'
 - '#state/active'
+- '#zone/3-fleet'
 ---
 
 # 🧬 watchdog-agent — AI Project DNA
+
+## Metadata
+- Version: 0.0.1
+- Classification: Level 1 Microservice
 
 System intent and architectural boundaries for the `watchdog-agent`.
 

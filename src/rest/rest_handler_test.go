@@ -110,3 +110,33 @@ func TestWatchdogHandlerPauseResumeEndpoints(t *testing.T) {
 		t.Fatalf("expected RFC3339 timestamp_utc on watchdog resume response, got %q: %v", resumeResp.TimestampUTC, err)
 	}
 }
+
+func TestWatchdogHandlerBearerAuthGuard(t *testing.T) {
+	h := NewRESTHandler(&mockWatchdogControl{}, &mockWatchdogLogger{})
+	h.SetAPIToken("watchdog-secret-token")
+
+	// 1. /api/v1/status remains public
+	statusReq := httptest.NewRequest(http.MethodGet, "/api/v1/status", nil)
+	statusRR := httptest.NewRecorder()
+	h.Handler().ServeHTTP(statusRR, statusReq)
+	if statusRR.Code != http.StatusOK {
+		t.Fatalf("expected public /api/v1/status to return 200, got %d", statusRR.Code)
+	}
+
+	// 2. POST /api/v1/watchdog/restart without token must return 401
+	unauthReq := httptest.NewRequest(http.MethodPost, "/api/v1/watchdog/restart", strings.NewReader(`{"name":"config-server"}`))
+	unauthRR := httptest.NewRecorder()
+	h.Handler().ServeHTTP(unauthRR, unauthReq)
+	if unauthRR.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 Unauthorized without Bearer token, got %d", unauthRR.Code)
+	}
+
+	// 3. POST /api/v1/watchdog/restart with valid Bearer token succeeds with 200
+	authReq := httptest.NewRequest(http.MethodPost, "/api/v1/watchdog/restart", strings.NewReader(`{"name":"config-server"}`))
+	authReq.Header.Set("Authorization", "Bearer watchdog-secret-token")
+	authRR := httptest.NewRecorder()
+	h.Handler().ServeHTTP(authRR, authReq)
+	if authRR.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK with valid Bearer token, got %d", authRR.Code)
+	}
+}
