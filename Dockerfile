@@ -9,6 +9,7 @@ RUN apk add --no-cache git gcc musl-dev ca-certificates tzdata
 WORKDIR /workspace
 
 # Clone shared library modules for go.work resolution in builder stage
+ARG FLEET_SYNC_SHA=develop
 RUN git clone --depth 1 -b develop https://github.com/Bastien-Antigravity/microservice-toolbox.git /workspace/microservice-toolbox && \
     git clone --depth 1 -b develop https://github.com/Bastien-Antigravity/distributed-config.git /workspace/distributed-config && \
     git clone --depth 1 -b develop https://github.com/Bastien-Antigravity/safe-socket.git /workspace/safe-socket && \

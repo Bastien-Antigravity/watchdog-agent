@@ -51,20 +51,20 @@ const (
 
 // Service represents a managed service configuration.
 type Service struct {
-	Name         string
-	CapName      string
-	Path         string
-	BuildCmd     string
-	BuildArgs    []string
-	RunCmd       string
-	RunArgs      []string
-	Deps         []string
-	IP           string
-	Port         string
-	LogColor     string
-	Cmd          *exec.Cmd
-	ActiveCmd    atomic.Pointer[exec.Cmd]
-	Running      bool
+	Name             string
+	CapName          string
+	Path             string
+	BuildCmd         string
+	BuildArgs        []string
+	RunCmd           string
+	RunArgs          []string
+	Deps             []string
+	IP               string
+	Port             string
+	LogColor         string
+	Cmd              *exec.Cmd
+	ActiveCmd        atomic.Pointer[exec.Cmd]
+	Running          bool
 	Paused           bool          // when true, supervisor loop does not auto-restart process
 	InCrashLoop      bool          // true if tripped by circuit breaker
 	CrashTimes       []time.Time   // history of recent crash timestamps
