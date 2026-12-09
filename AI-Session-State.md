@@ -28,3 +28,5 @@ Status: Active / Ready
 - Verified `go test -race ./...` and `validate-compliance watchdog-agent --strict-imports --strict-lean` (`ALL CLEAR`, 0 removed tests).
 
 - **2026-12-07 (Phase 4 Data-Plane Security)**: Wired `BusClient` to `toolbox_messaging.ResolveNatsConfig` for automatic NATS mTLS; restricted native `nats-server` `-m` monitoring strictly to loopback in `registry.go`; upgraded `shipper/db.go` to honor compact `sslmode` + `local.watchdog_agent.{db_user,db_password}` + `local.tls` fallback and added `to_regclass` guard in `EnsureSchema` for least-privilege `watchdog_shipper` connections. Rebuilt `bin/watchdog-agent`.
+
+- **2026-12-09 (Reproducible Lockfile-Exact Docker Build)**: Refactored `Dockerfile` to drop floating `git clone -b develop` sibling clones, `ARG FLEET_SYNC_SHA`, and `go work init`, building directly from committed `go.mod`/`go.sum` with `ENV GOPRIVATE="github.com/Bastien-Antigravity/*" GOWORK=off`, `go mod download && go mod verify`, optional BuildKit `fleet_token` secret mount, and `CGO_ENABLED=0 GOOS=linux go build -trimpath`.
