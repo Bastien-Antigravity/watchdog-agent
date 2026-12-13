@@ -3,17 +3,17 @@ module github.com/Bastien-Antigravity/watchdog-agent
 go 1.25.8
 
 require (
-	github.com/Bastien-Antigravity/distributed-config v0.0.2-0.20261209132406-c7a9c0412ccc
-	github.com/Bastien-Antigravity/microservice-toolbox v0.0.2-0.20261209132507-c3fd2cfb55a7
-	github.com/Bastien-Antigravity/universal-logger v0.0.2-0.20261209132536-f03cdf6bfb32
+	github.com/Bastien-Antigravity/distributed-config v0.0.2-0.20261213112845-102a55ff6c9f
+	github.com/Bastien-Antigravity/microservice-toolbox v0.0.2-0.20261213112954-adc2450a3e83
+	github.com/Bastien-Antigravity/universal-logger v0.0.2-0.20261213113031-6407b585ac1b
 	github.com/lib/pq v1.11.2
 	github.com/nats-io/nats.go v1.52.0
 )
 
 require (
 	capnproto.org/go/capnp/v3 v3.1.0-alpha.2 // indirect
-	github.com/Bastien-Antigravity/flexible-logger v0.0.2-0.20261209132432-56728cb4c296 // indirect
-	github.com/Bastien-Antigravity/safe-socket v0.0.2-0.20261209132137-c5a2c2328a8e // indirect
+	github.com/Bastien-Antigravity/flexible-logger v0.0.2-0.20261213112909-847835b13666 // indirect
+	github.com/Bastien-Antigravity/safe-socket v0.0.2-0.20261213112054-e1217d567d01 // indirect
 	github.com/colega/zeropool v0.0.0-20230505084239-6fb4a4f75381 // indirect
 	github.com/edsrzf/mmap-go v1.2.0 // indirect
 	github.com/klauspost/compress v1.18.5 // indirect
