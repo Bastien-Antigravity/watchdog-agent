@@ -19,7 +19,8 @@ RUN --mount=type=secret,id=fleet_token \
       git config --file "$GIT_CONFIG_GLOBAL" url."https://x-access-token:${TOKEN}@github.com/Bastien-Antigravity/".insteadOf "https://github.com/Bastien-Antigravity/"; \
     fi; \
     trap 'rm -f /tmp/fleet.gitconfig' EXIT; \
-    go mod download && \
+    retry() { n=0; until "$@"; do n=$((n + 1)); [ "$n" -ge 4 ] && return 1; echo "Download failed (attempt $n/4), retrying in $((n * 5))s..." >&2; sleep $((n * 5)); done; }; \
+    retry go mod download && \
     go mod verify
 
 COPY . .

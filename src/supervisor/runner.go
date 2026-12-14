@@ -407,7 +407,7 @@ func handleNatsSupervision(svc *Service) bool {
 				dockerArgs := []string{"run", "-d", "--name", "nats-server", "-p", portMap}
 				httpPort := ""
 				if AppConfig != nil && AppConfig.Config != nil {
-					if capMap, ok := AppConfig.Capabilities["nats"].(map[string]interface{}); ok {
+					if capMap, ok := AppConfig.LookupCapabilityMap("nats"); ok {
 						httpPort = mapString(capMap, "http_port")
 					}
 				}

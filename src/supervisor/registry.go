@@ -178,7 +178,7 @@ func RegisterServices(rootDir, defaultHost string, cfg *toolbox_config.AppConfig
 	defaultMaxBackoff := 60 * time.Second
 
 	var cbOverrides map[string]interface{}
-	if capMap, ok := cfg.Capabilities["watchdog_agent"].(map[string]interface{}); ok {
+	if capMap, ok := cfg.LookupCapabilityMap("watchdog_agent"); ok {
 		if cb, ok := capMap["circuit_breaker"].(map[string]interface{}); ok {
 			if mc := mapInt(cb, "max_crashes"); mc > 0 {
 				defaultMaxCrashes = mc
@@ -271,7 +271,7 @@ func RegisterServices(rootDir, defaultHost string, cfg *toolbox_config.AppConfig
 			var tlsCert, tlsKey, tlsCA string
 			var tlsVerify bool
 
-			if capMap, ok := cfg.Capabilities["nats"].(map[string]interface{}); ok {
+			if capMap, ok := cfg.LookupCapabilityMap("nats"); ok {
 				if hp := mapString(capMap, "http_port"); hp != "" {
 					httpPort = hp
 				}
@@ -340,21 +340,21 @@ func RegisterServices(rootDir, defaultHost string, cfg *toolbox_config.AppConfig
 			}
 		}
 		if svc.Name == "config-server" {
-			if capMap, ok := cfg.Capabilities["config_server"].(map[string]interface{}); ok {
+			if capMap, ok := cfg.LookupCapabilityMap("config_server"); ok {
 				if restPort := mapString(capMap, "rest_port"); restPort != "" {
 					svc.HealthURL = fmt.Sprintf("http://%s/api/v1/status", net.JoinHostPort(svc.IP, restPort))
 				}
 			}
 		}
 		if svc.Name == "notif-server" {
-			if capMap, ok := cfg.Capabilities["notif_server"].(map[string]interface{}); ok {
+			if capMap, ok := cfg.LookupCapabilityMap("notif_server"); ok {
 				if restPort := mapString(capMap, "rest_port"); restPort != "" {
 					svc.HealthURL = fmt.Sprintf("http://%s/api/v1/status", net.JoinHostPort(svc.IP, restPort))
 				}
 			}
 		}
 		if svc.Name == "rag-dashboard" {
-			if capMap, ok := cfg.Capabilities["rag_engine"].(map[string]interface{}); ok {
+			if capMap, ok := cfg.LookupCapabilityMap("rag_engine"); ok {
 				if dash, ok := capMap["dashboard"].(map[string]interface{}); ok {
 					if port := mapString(dash, "port"); port != "" {
 						svc.Port = port
@@ -392,7 +392,7 @@ func RegisterServices(rootDir, defaultHost string, cfg *toolbox_config.AppConfig
 func resolveServiceAddr(cfg *toolbox_config.AppConfig, capName string, defaultIP, defaultPort string) (string, string) {
 	// Special Case for RAG Engine MCP address resolution
 	if capName == "rag_engine" && defaultPort == "8090" {
-		if capMap, ok := cfg.Capabilities["rag_engine"].(map[string]interface{}); ok {
+		if capMap, ok := cfg.LookupCapabilityMap("rag_engine"); ok {
 			if mcp, ok := capMap["mcp"].(map[string]interface{}); ok {
 				resIP := mapString(mcp, "ip")
 				resPort := mapString(mcp, "port")
