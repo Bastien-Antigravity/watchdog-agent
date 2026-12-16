@@ -4,12 +4,12 @@ github.com/Bastien-Antigravity/distributed-config v0.0.2-0.20261216225410-2fa195
 github.com/Bastien-Antigravity/distributed-config v0.0.2-0.20261216225410-2fa195481d68/go.mod h1:V7aIGDGoO3Mn/+MTompSprqmFSSBtUqz75icW2yKwfI=
 github.com/Bastien-Antigravity/flexible-logger v0.0.2-0.20261216225432-a35cc4530d53 h1:1mDwZsYF1ZNFqW//awrkdeKj4h4aYLlnlZiP2r85Lrk=
 github.com/Bastien-Antigravity/flexible-logger v0.0.2-0.20261216225432-a35cc4530d53/go.mod h1:4NJTZjg9ZCpheDRQraU3QlybEklfpW/sMXAlduq9sA8=
-github.com/Bastien-Antigravity/microservice-toolbox v0.0.2-0.20261214161934-1eb92a6a9b15 h1:qaqYDvCNtdVvJoVcB4OAAsxItbwEZ0wQiNm7MLVUN0Q=
-github.com/Bastien-Antigravity/microservice-toolbox v0.0.2-0.20261214161934-1eb92a6a9b15/go.mod h1:SiYmSj8IDSzMR7KJ+3SxNr7eoPUNqQSFq17szPunKps=
+github.com/Bastien-Antigravity/microservice-toolbox v0.0.2-0.20261216230156-ff7f1fbfc3fe h1:2Kvp8hpf3b7BlC78SYtd7xssvlXnmA/bGE4cda5Q0QI=
+github.com/Bastien-Antigravity/microservice-toolbox v0.0.2-0.20261216230156-ff7f1fbfc3fe/go.mod h1:OeiYuECoxlL8Cp9IU3Fx/AiytCfesTrMYfOt7fmzLGQ=
 github.com/Bastien-Antigravity/safe-socket v0.0.2-0.20261216225131-e39acea0d9e7 h1:3Z14NKC+R8LGAarKAXz2GVPAtgnsVEWva+2AwpuVLU4=
 github.com/Bastien-Antigravity/safe-socket v0.0.2-0.20261216225131-e39acea0d9e7/go.mod h1:vcz4NwO7YTF1uGea+FYbL1BP+45Ah+FnapZvhpdl1vI=
-github.com/Bastien-Antigravity/universal-logger v0.0.2-0.20261216225526-48ee2328b46c h1:xXBQS+X6Zm9qWNpPrj6aSiqiNRIxNhcjkcNVS3yfOSg=
-github.com/Bastien-Antigravity/universal-logger v0.0.2-0.20261216225526-48ee2328b46c/go.mod h1:zccwVp8meJ70Ct45ecRIcRLjb7CXgziYlEB1I8TIz+w=
+github.com/Bastien-Antigravity/universal-logger v0.0.2-0.20261216230229-eb7c8425d30d h1:dHur2tp7/tzkOOQHWG3Lu8fyfRoX6ZBtlzCCWhuT4EY=
+github.com/Bastien-Antigravity/universal-logger v0.0.2-0.20261216230229-eb7c8425d30d/go.mod h1:deWCL7li50jRLA3dHPMSzQi5cyb0PO7GBxS/zr7guK0=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
 github.com/colega/zeropool v0.0.0-20230505084239-6fb4a4f75381 h1:d5EKgQfRQvO97jnISfR89AiCCCJMwMFoSxUiU0OGCRU=
