@@ -535,6 +535,7 @@ func launchAndWait(svc *Service, baseEnv []string) {
 	svc.Mu.Lock()
 	svc.Cmd = cmd
 	svc.Running = true
+	CaptureLaunchSnapshotLocked(svc)
 	svc.Mu.Unlock()
 
 	LogInfo(svc.Name, "Process started with PID %d", cmd.Process.Pid)
@@ -560,6 +561,7 @@ func launchAndWait(svc *Service, baseEnv []string) {
 		if svc.Cmd == cmd {
 			svc.Running = false
 			svc.Cmd = nil
+			ClearLaunchSnapshotLocked(svc)
 		}
 		svc.Mu.Unlock()
 		return
@@ -573,6 +575,7 @@ func evaluateCrashAndBackoff(svc *Service, cmd *exec.Cmd, launchTime time.Time, 
 	if svc.Cmd == cmd {
 		svc.Running = false
 		svc.Cmd = nil
+		ClearLaunchSnapshotLocked(svc)
 	}
 	wasPaused := svc.Paused
 	maxCrashes := svc.MaxCrashes

@@ -290,3 +290,114 @@ func TestMonitorAndSupervise_HalfOpenSelfRecoveryAndManualPauseIsolation(t *test
 		t.Fatalf("expected OnCircuitBreakerTripped to fire once on initial trip, got %d", cbTrips.Load())
 	}
 }
+
+// -----------------------------------------------------------------------------
+
+func TestDetectServiceDrift_BinaryMtimeAndGitHead(t *testing.T) {
+	// 1. Standard .git directory + compiled binary drift
+	repoDir := t.TempDir()
+	binDir := filepath.Join(repoDir, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatalf("mkdir bin: %v", err)
+	}
+	binPath := filepath.Join(binDir, "demo-service")
+	if err := os.WriteFile(binPath, []byte("v1"), 0o755); err != nil {
+		t.Fatalf("write binary: %v", err)
+	}
+	refsDir := filepath.Join(repoDir, ".git", "refs", "heads")
+	if err := os.MkdirAll(refsDir, 0o755); err != nil {
+		t.Fatalf("mkdir git refs: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, ".git", "HEAD"), []byte("ref: refs/heads/develop\n"), 0o644); err != nil {
+		t.Fatalf("write HEAD: %v", err)
+	}
+	shaV1 := "1111111111112222222222223333333333334444"
+	if err := os.WriteFile(filepath.Join(refsDir, "develop"), []byte(shaV1+"\n"), 0o644); err != nil {
+		t.Fatalf("write develop ref: %v", err)
+	}
+
+	svc := &Service{
+		Name:   "demo-service",
+		Path:   repoDir,
+		RunCmd: "./bin/demo-service",
+	}
+	CaptureLaunchSnapshotLocked(svc)
+
+	if svc.LaunchArtifactPath != binPath {
+		t.Fatalf("expected resolved artifact %q, got %q", binPath, svc.LaunchArtifactPath)
+	}
+	if svc.LaunchGitHead != "111111111111" {
+		t.Fatalf("expected launch git head 111111111111, got %q", svc.LaunchGitHead)
+	}
+
+	stale, head, reason := DetectServiceDrift(svc.Path, svc.LaunchArtifactPath, svc.LaunchArtifactMtime, svc.LaunchGitHead)
+	if stale || head != "111111111111" || reason != "" {
+		t.Fatalf("expected clean state, got stale=%v head=%q reason=%q", stale, head, reason)
+	}
+
+	// Simulate binary rebuild (forward mtime bump)
+	future := time.Now().Add(5 * time.Second)
+	if err := os.Chtimes(binPath, future, future); err != nil {
+		t.Fatalf("chtimes binary: %v", err)
+	}
+	stale, _, reason = DetectServiceDrift(svc.Path, svc.LaunchArtifactPath, svc.LaunchArtifactMtime, svc.LaunchGitHead)
+	if !stale || !strings.Contains(reason, "rebuilt") {
+		t.Fatalf("expected binary rebuild drift, got stale=%v reason=%q", stale, reason)
+	}
+
+	// Simulate git HEAD advancing on develop
+	shaV2 := "aaaaaaaaaaaabbbbbbbbbbbbccccccccccccdddd"
+	if err := os.WriteFile(filepath.Join(refsDir, "develop"), []byte(shaV2+"\n"), 0o644); err != nil {
+		t.Fatalf("update develop ref: %v", err)
+	}
+	stale, head, reason = DetectServiceDrift(svc.Path, svc.LaunchArtifactPath, svc.LaunchArtifactMtime, svc.LaunchGitHead)
+	if !stale || head != "aaaaaaaaaaaa" || !strings.Contains(reason, "111111111111 -> aaaaaaaaaaaa") {
+		t.Fatalf("expected combined git+binary drift, got stale=%v head=%q reason=%q", stale, head, reason)
+	}
+
+	// 2. Submodule .git pointer file (gitdir: ...) + Python venv entrypoint
+	parentDir := t.TempDir()
+	subRepo := filepath.Join(parentDir, "09-RAG-Engine")
+	subGitStore := filepath.Join(parentDir, "modules", "09-RAG-Engine")
+	if err := os.MkdirAll(filepath.Join(subGitStore, "refs", "heads"), 0o755); err != nil {
+		t.Fatalf("mkdir submodule gitdir: %v", err)
+	}
+	if err := os.MkdirAll(subRepo, 0o755); err != nil {
+		t.Fatalf("mkdir subRepo: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(subRepo, ".git"), []byte("gitdir: ../modules/09-RAG-Engine\n"), 0o644); err != nil {
+		t.Fatalf("write submodule .git pointer: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(subGitStore, "HEAD"), []byte("ref: refs/heads/develop\n"), 0o644); err != nil {
+		t.Fatalf("write submodule HEAD: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(subGitStore, "refs", "heads", "develop"), []byte(shaV1+"\n"), 0o644); err != nil {
+		t.Fatalf("write submodule ref: %v", err)
+	}
+	pyMain := filepath.Join(subRepo, "main.py")
+	if err := os.WriteFile(pyMain, []byte("print('v1')\n"), 0o644); err != nil {
+		t.Fatalf("write main.py: %v", err)
+	}
+
+	pySvc := &Service{
+		Name:    "rag-engine",
+		Path:    subRepo,
+		RunCmd:  ".venv/bin/python",
+		RunArgs: []string{"-u", "main.py"},
+	}
+	CaptureLaunchSnapshotLocked(pySvc)
+	if pySvc.LaunchArtifactPath != pyMain {
+		t.Fatalf("expected python entrypoint %q, got %q", pyMain, pySvc.LaunchArtifactPath)
+	}
+	if pySvc.LaunchGitHead != "111111111111" {
+		t.Fatalf("expected submodule launch head 111111111111, got %q", pySvc.LaunchGitHead)
+	}
+
+	if err := os.WriteFile(filepath.Join(subGitStore, "refs", "heads", "develop"), []byte(shaV2+"\n"), 0o644); err != nil {
+		t.Fatalf("update submodule ref: %v", err)
+	}
+	stale, head, reason = DetectServiceDrift(pySvc.Path, pySvc.LaunchArtifactPath, pySvc.LaunchArtifactMtime, pySvc.LaunchGitHead)
+	if !stale || head != "aaaaaaaaaaaa" || !strings.Contains(reason, "git HEAD moved") {
+		t.Fatalf("expected submodule git HEAD drift, got stale=%v head=%q reason=%q", stale, head, reason)
+	}
+}

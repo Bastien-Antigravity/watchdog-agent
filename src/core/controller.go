@@ -76,16 +76,53 @@ func (c *Controller) GetStatus(ctx context.Context) (models.WatchdogStatusInfo, 
 		if svc.Running && svc.Cmd != nil && svc.Cmd.Process != nil {
 			pid = svc.Cmd.Process.Pid
 		}
-		statuses = append(statuses, models.ServiceStatus{
-			Name:        svc.Name,
-			Running:     svc.Running,
-			Paused:      svc.Paused,
-			InCrashLoop: svc.InCrashLoop,
-			CrashCount:  len(svc.CrashTimes),
-			PID:         pid,
-			Deps:        svc.Deps,
-		})
+		running := svc.Running
+		paused := svc.Paused
+		inCrashLoop := svc.InCrashLoop
+		crashCount := len(svc.CrashTimes)
+		deps := svc.Deps
+		svcName := svc.Name
+		svcPath := svc.Path
+		startedAt := svc.StartedAt
+		launchArtifactPath := svc.LaunchArtifactPath
+		launchArtifactMtime := svc.LaunchArtifactMtime
+		launchGitHead := svc.LaunchGitHead
 		svc.Mu.Unlock()
+
+		var startedAtStr string
+		if !startedAt.IsZero() {
+			startedAtStr = startedAt.UTC().Format(time.RFC3339)
+		}
+
+		gitHead := launchGitHead
+		staleCode := false
+		staleReason := ""
+		if running {
+			var currentHead string
+			staleCode, currentHead, staleReason = supervisor.DetectServiceDrift(
+				svcPath,
+				launchArtifactPath,
+				launchArtifactMtime,
+				launchGitHead,
+			)
+			if currentHead != "" {
+				gitHead = currentHead
+			}
+		}
+
+		statuses = append(statuses, models.ServiceStatus{
+			Name:        svcName,
+			Running:     running,
+			Paused:      paused,
+			InCrashLoop: inCrashLoop,
+			CrashCount:  crashCount,
+			PID:         pid,
+			Deps:        deps,
+			StartedAt:   startedAtStr,
+			GitHead:     gitHead,
+			StaleCode:   staleCode,
+			StaleReason: staleReason,
+		})
 	}
 
 	var pgConnected, mcpConnected bool

@@ -51,31 +51,35 @@ const (
 
 // Service represents a managed service configuration.
 type Service struct {
-	Name             string
-	CapName          string
-	Path             string
-	BuildCmd         string
-	BuildArgs        []string
-	RunCmd           string
-	RunArgs          []string
-	Deps             []string
-	IP               string
-	Port             string
-	LogColor         string
-	Cmd              *exec.Cmd
-	ActiveCmd        atomic.Pointer[exec.Cmd]
-	Running          bool
-	Paused           bool          // when true, supervisor loop does not auto-restart process
-	InCrashLoop      bool          // true if tripped by circuit breaker
-	CrashTimes       []time.Time   // history of recent crash timestamps
-	MaxCrashes       int           // crash threshold count (default 3)
-	CrashWindow      time.Duration // window for crash counting (default 30s)
-	RestartDelay     time.Duration // base delay before restarting (default 3s)
-	MaxBackoff       time.Duration // upper bound for exponential & half-open backoff (default 60s)
-	HalfOpenProbeAt  time.Time     // next scheduled automatic half-open recovery probe time
-	HalfOpenAttempts int           // consecutive failed half-open recovery probes
-	HealthURL        string        // optional HTTP health endpoint replacing raw TCP port polling
-	Mu               sync.Mutex
+	Name                string
+	CapName             string
+	Path                string
+	BuildCmd            string
+	BuildArgs           []string
+	RunCmd              string
+	RunArgs             []string
+	Deps                []string
+	IP                  string
+	Port                string
+	LogColor            string
+	Cmd                 *exec.Cmd
+	ActiveCmd           atomic.Pointer[exec.Cmd]
+	Running             bool
+	Paused              bool          // when true, supervisor loop does not auto-restart process
+	InCrashLoop         bool          // true if tripped by circuit breaker
+	CrashTimes          []time.Time   // history of recent crash timestamps
+	MaxCrashes          int           // crash threshold count (default 3)
+	CrashWindow         time.Duration // window for crash counting (default 30s)
+	RestartDelay        time.Duration // base delay before restarting (default 3s)
+	MaxBackoff          time.Duration // upper bound for exponential & half-open backoff (default 60s)
+	HalfOpenProbeAt     time.Time     // next scheduled automatic half-open recovery probe time
+	HalfOpenAttempts    int           // consecutive failed half-open recovery probes
+	HealthURL           string        // optional HTTP health endpoint replacing raw TCP port polling
+	StartedAt           time.Time     // UTC timestamp of most recent process launch
+	LaunchArtifactPath  string        // resolved executable or Python entrypoint tracked for rebuild drift
+	LaunchArtifactMtime int64         // artifact modification time (UnixNano) captured at process start
+	LaunchGitHead       string        // abbreviated Git HEAD SHA captured at process start
+	Mu                  sync.Mutex
 }
 
 // ResetCrashLoopLocked resets circuit breaker crash history and half-open probe state.

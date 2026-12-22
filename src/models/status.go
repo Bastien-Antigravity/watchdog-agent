@@ -25,6 +25,10 @@ type ServiceStatus struct {
 	CrashCount  int      `json:"crash_count,omitempty"`
 	PID         int      `json:"pid,omitempty"`
 	Deps        []string `json:"deps"`
+	StartedAt   string   `json:"started_at,omitempty"`
+	GitHead     string   `json:"git_head,omitempty"`
+	StaleCode   bool     `json:"stale_code"`
+	StaleReason string   `json:"stale_reason,omitempty"`
 }
 
 // -----------------------------------------------------------------------------
