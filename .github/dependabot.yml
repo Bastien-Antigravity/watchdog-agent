@@ -1,5 +1,5 @@
 # [FLEET-ARCHITECT] Standardized Dependabot
-# Sync-ID: 2026-05-11-GLOBAL-001
+# Sync-ID: 2026-12-24-GLOBAL-002
 version: 2
 updates:
   - package-ecosystem: "gomod"
@@ -10,6 +10,14 @@ updates:
       go-dependencies:
         patterns:
           - "*"
+        exclude-patterns:
+          - "go"
+          - "toolchain"
+          - "github.com/Bastien-Antigravity/*"
+    ignore:
+      - dependency-name: "go"
+      - dependency-name: "toolchain"
+      - dependency-name: "github.com/Bastien-Antigravity/*"
 
   - package-ecosystem: "github-actions"
     directory: "/"
