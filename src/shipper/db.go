@@ -20,16 +20,44 @@ package shipper
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	toolbox_config "github.com/Bastien-Antigravity/microservice-toolbox/go/pkg/config"
 
 	_ "github.com/lib/pq"
 )
+
+// -----------------------------------------------------------------------------
+
+func parseFlexInt(raw json.RawMessage) (int, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return 0, nil
+	}
+	var num int
+	if err := json.Unmarshal(raw, &num); err == nil {
+		return num, nil
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return 0, nil
+		}
+		parsed, err := strconv.Atoi(s)
+		if err != nil {
+			return 0, fmt.Errorf("invalid integer value %q: %w", s, err)
+		}
+		return parsed, nil
+	}
+	return 0, fmt.Errorf("unsupported integer JSON value %s", trimmed)
+}
 
 // -----------------------------------------------------------------------------
 
@@ -70,6 +98,44 @@ type TimescaleDBCap struct {
 	StatementTimeoutMs int         `json:"statement_timeout_ms"`
 }
 
+// UnmarshalJSON decodes TimescaleDBCap accepting both integer and YAML-expanded string timeouts.
+func (c *TimescaleDBCap) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		IP                 string          `json:"ip"`
+		Port               string          `json:"port"`
+		User               string          `json:"user"`
+		Password           string          `json:"password"`
+		DBName             string          `json:"db_name"`
+		SSLCert            interface{}     `json:"ssl_cert"`
+		SSLMode            string          `json:"ssl_mode"`
+		SSLModeCompact     string          `json:"sslmode"`
+		SSLRootCert        string          `json:"ssl_root_cert"`
+		SSLCertFile        string          `json:"ssl_cert_file"`
+		SSLKeyFile         string          `json:"ssl_key_file"`
+		StatementTimeoutMs json.RawMessage `json:"statement_timeout_ms"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	timeoutMs, err := parseFlexInt(raw.StatementTimeoutMs)
+	if err != nil {
+		return fmt.Errorf("invalid timescale_db.statement_timeout_ms: %w", err)
+	}
+	c.IP = raw.IP
+	c.Port = raw.Port
+	c.User = raw.User
+	c.Password = raw.Password
+	c.DBName = raw.DBName
+	c.SSLCert = raw.SSLCert
+	c.SSLMode = raw.SSLMode
+	c.SSLModeCompact = raw.SSLModeCompact
+	c.SSLRootCert = raw.SSLRootCert
+	c.SSLCertFile = raw.SSLCertFile
+	c.SSLKeyFile = raw.SSLKeyFile
+	c.StatementTimeoutMs = timeoutMs
+	return nil
+}
+
 // WatchdogTLSConfig captures optional mTLS certificate paths under watchdog_agent.tls.
 type WatchdogTLSConfig struct {
 	CAFile   string `json:"ca_file"`
@@ -87,6 +153,36 @@ type WatchdogErrorDBCap struct {
 	SSLModeCompact     string            `json:"sslmode"`
 	StatementTimeoutMs int               `json:"statement_timeout_ms"`
 	TLS                WatchdogTLSConfig `json:"tls"`
+}
+
+// UnmarshalJSON decodes WatchdogErrorDBCap accepting both integer and YAML-expanded string timeouts.
+func (c *WatchdogErrorDBCap) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		DBName             string            `json:"db_name"`
+		BrainID            string            `json:"brain_id"`
+		User               string            `json:"user"`
+		Password           string            `json:"password"`
+		SSLMode            string            `json:"ssl_mode"`
+		SSLModeCompact     string            `json:"sslmode"`
+		StatementTimeoutMs json.RawMessage   `json:"statement_timeout_ms"`
+		TLS                WatchdogTLSConfig `json:"tls"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	timeoutMs, err := parseFlexInt(raw.StatementTimeoutMs)
+	if err != nil {
+		return fmt.Errorf("invalid watchdog_agent.statement_timeout_ms: %w", err)
+	}
+	c.DBName = raw.DBName
+	c.BrainID = raw.BrainID
+	c.User = raw.User
+	c.Password = raw.Password
+	c.SSLMode = raw.SSLMode
+	c.SSLModeCompact = raw.SSLModeCompact
+	c.StatementTimeoutMs = timeoutMs
+	c.TLS = raw.TLS
+	return nil
 }
 
 // -----------------------------------------------------------------------------

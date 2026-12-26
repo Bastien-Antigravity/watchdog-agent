@@ -280,3 +280,28 @@ func TestResolveDBConfigWithAppConfig_CompactSSLModeLocalTLSAndScopedRole(t *tes
 		t.Fatalf("expected local.tls cert paths fallback, got %+v", dbCfg)
 	}
 }
+
+func TestResolveDBConfigWithAppConfig_StringStatementTimeoutMs(t *testing.T) {
+	cfg := makeTestAppConfig(map[string]interface{}{
+		"timescale_db": map[string]interface{}{
+			"ip":                   "timescale-db",
+			"port":                 "5432",
+			"user":                 "dbuser",
+			"password":             "pw",
+			"db_name":              "obsidiandb",
+			"statement_timeout_ms": "7500",
+		},
+		"watchdog_agent": map[string]interface{}{
+			"db_name":              "obsidiandb",
+			"statement_timeout_ms": "5000",
+		},
+	})
+
+	dbCfg, err := ResolveDBConfigWithAppConfig(cfg)
+	if err != nil {
+		t.Fatalf("expected string statement_timeout_ms to unmarshal cleanly, got: %v", err)
+	}
+	if dbCfg.StatementTimeoutMs != 5000 {
+		t.Fatalf("expected StatementTimeoutMs=5000 from watchdog_agent string override, got %d", dbCfg.StatementTimeoutMs)
+	}
+}
