@@ -70,6 +70,7 @@ func HealSymlinks(rootDir string, logFns ...func(string, ...interface{})) error 
 		{"obsidian-brain/standalone.yaml", "../" + baseConfigPath},
 		{"obsidian-brain/08-Squad-Agent/standalone.yaml", "../../" + baseConfigPath},
 		{"obsidian-brain/09-RAG-Engine/standalone.yaml", "../../" + baseConfigPath},
+		{"safe-socket/standalone.yaml", "../" + baseConfigPath},
 		{"sandbox-testing/standalone.yaml", "../" + baseConfigPath},
 		{"tele-remote/standalone.yaml", "../" + baseConfigPath},
 		{"universal-logger/standalone.yaml", "../" + baseConfigPath},
