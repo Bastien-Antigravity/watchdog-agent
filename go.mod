@@ -5,7 +5,7 @@ go 1.26.12
 require (
 	github.com/Bastien-Antigravity/distributed-config v0.0.2-0.20261229081609-6b8a44b53b76
 	github.com/Bastien-Antigravity/microservice-toolbox v0.0.2-0.20261230171355-72f0c80aac0f
-	github.com/Bastien-Antigravity/universal-logger v0.0.2-0.20261229125856-6675d86c0089
+	github.com/Bastien-Antigravity/universal-logger v0.0.2-0.20261230180715-d3b350ab5d46
 	github.com/lib/pq v1.11.2
 	github.com/nats-io/nats.go v1.52.0
 )
